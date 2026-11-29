@@ -501,7 +501,8 @@
     const s = L.summary(lines);
     const links = L.interactions(team, lens);
     const cov = L.coverage(team, lens);
-    const conflicts = links.filter(k => k.kind === 'conflict').length;
+    // conflicts: one per (blocker, blocked member) pair; a kit blocking its own grants is its design, not a team conflict
+    const conflicts = new Set(links.filter(k => k.kind === 'conflict' && k.from !== k.to).map(k => k.from + '|' + k.to)).size;
     const covered = cov.filter(c => c.who.length).length;
     const W = opts && opts.w ? L.linkW(opts.w) : L.LINK_W_DEF;
     // support/aura links count once per source action (plus a little per extra recipient); generic all-ally buffs count less
@@ -563,7 +564,7 @@
       const links = L.interactions(r.t2, lens).filter(k => k.from === r.id || k.to === r.id);
       r.linksOut = links.filter(k => k.from === r.id && k.kind !== 'conflict').length;
       r.linksIn = links.filter(k => k.to === r.id && k.kind !== 'conflict').length;
-      r.conflictWith = [...new Set(links.filter(k => k.kind === 'conflict').map(k => k.from === r.id ? k.to : k.from))];
+      r.conflictWith = [...new Set(links.filter(k => k.kind === 'conflict' && k.from !== k.to).map(k => k.from === r.id ? k.to : k.from))];
       r.newRoles = L.coverage(r.t2, lens).filter(c => c.who.includes(r.id) && !baseCov.has(c.name)).map(c => c.name);
       const kinds = {}; links.forEach(k => { kinds[k.kind] = (kinds[k.kind] || 0) + 1; }); r.kinds = kinds;
     });
@@ -665,7 +666,7 @@
     const W = { unlock: 4, scale: 2, setup: 3, feed: 3, conflict: -8 };
     const pool = D.chars.filter(c => c.id !== cid && (lens !== 'own' || c.owned));
     const out = pool.map(c => {
-      const links = L.interactions([cid, c.id, null, null, null], lens);
+      const links = L.interactions([cid, c.id, null, null, null], lens).filter(k => k.from !== k.to);
       let pts = 0; const labels = [];
       links.forEach(k => { const w = W[k.kind] != null ? W[k.kind] : (k.spec ? 2 : 0.3); pts += w; if (W[k.kind] != null || k.spec) labels.push((k.from === cid ? '→ ' : '← ') + k.label); });
       return { id: c.id, pts: Math.round(pts * 10) / 10, give: links.filter(k => k.from === cid && k.kind !== 'conflict').length, get: links.filter(k => k.to === cid && k.kind !== 'conflict').length, conflict: links.some(k => k.kind === 'conflict'), labels: [...new Set(labels)].slice(0, 4) };
@@ -1435,7 +1436,7 @@
       C.byDef[x.i].forEach(pi => { const p = C.pairs[pi]; if (!onSrc(p, src)) return;
         const row = by[p[1]] || (by[p[1]] = { ai: p[1], rs: {} }); row.rs[p[3]] = p[2]; });
       const counters = Object.values(by).map(row => { const a = C.atts[row.ai], am = hasAtt ? L.matchSpec(a.spec, att) : null, mg = merge(row.rs);
-        return { name: a.name, r: mg.r, rs: row.rs, split: mg.split, nsrc: mg.n, src: Object.keys(row.rs)[0], spec: a.spec, yours: !!(am && am.full), near: !!(am && !am.full && am.gap <= 1) };
+        return { name: a.name, ai: row.ai, base: L.attBase(row.ai), r: mg.r, rs: row.rs, split: mg.split, nsrc: mg.n, src: Object.keys(row.rs)[0], spec: a.spec, yours: !!(am && am.full), near: !!(am && !am.full && am.gap <= 1) };
       }).sort((a, b) => b.r - a.r || b.nsrc - a.nsrc || b.yours - a.yours || a.name.localeCompare(b.name));
       return { name: x.d.name, sec: x.d.sec, full: x.m.full, missing: x.m.missing, counters };
     }).filter(x => x.counters.length);
@@ -1472,8 +1473,11 @@
   };
   // base team of a listed defense: its largest trait requirement, else the team most of its named characters share,
   // else the section's anchor character ("Odin + 4" -> Odin cores)
-  L.defBase = di => {
-    const d = C && C.defs[di]; if (!d) return null; const sp = d.spec;
+  L.defBase = di => { const d = C && C.defs[di]; return d ? L.specBase(d.spec, d.sec) : null; };
+  // v37 same rule for a listed attack entry (Matchup known counters are grouped by it)
+  L.attBase = ai => { const a = C && C.atts[ai]; return a ? L.specBase(a.spec, a.sec || a.name) : null; };
+  L.specBase = (sp, sec) => {
+    const d = { sec: sec || '' };
     if (sp.t.length) { const t = sp.t.slice().sort((a, b) => b[1] - a[1])[0][0]; return { base: t, name: L.prettyTeam(t) }; }
     const b = L.baseTeam(sp.c); if (b.base !== '_mixed' && b.n >= Math.max(2, Math.ceil(sp.c.length / 2))) return { base: b.base, name: b.name };
     const m = /^(.+?) \+ \d$/.exec(d.sec); const anchor = m ? m[1] : (sp.c[0] ? L.name(sp.c[0]) : d.sec);
@@ -1495,6 +1499,19 @@
     list.forEach(([sq, tt, ww]) => { if (sq.filter(x => set.has(x)).length >= 4) { t += tt; w += ww; n++; } });
     return n ? { rate: Math.round(1000 * w / t) / 10, total: t, wins: w, exact: false, n } : null;
   };
+  // v37: hold % estimate for a full 5-man lineup at max kits, weighted least squares fitted to the official top-1,000
+  // war defenses (build/calibrate_official.js: 517 lineups with 200+ battles, 2.09M battles; held-out R² 0.30–0.35,
+  // orders lineups like the official hold rate 74% of pairs). Kit breadth (active lines) and role coverage carry it;
+  // link/cohesion terms had no signal. Returns {rate, est:true} or null.
+  L.HOLD_FIT = { b0: -0.136, lines: 0.0112, roles: 0.000819, dormant: 0.00372, links: 0.000038, cohesion: -0.00344, conflicts: -0.000391, rows: 517, r2: 0.33, agree: 74 };
+  const HE = new Map();
+  L.holdEst = team => { const ids = (team || []).filter(Boolean); if (ids.length !== 5 || !ids.every(id => D.byId[id])) return null;
+    const k = ids.slice().sort().join(','); if (HE.has(k)) return HE.get(k);
+    const p = L.teamScore(ids, 'max').parts, F = L.HOLD_FIT;
+    const v = F.b0 + ['lines', 'roles', 'dormant', 'links', 'cohesion', 'conflicts'].reduce((a, f) => a + F[f] * p[f], 0);
+    const r = { rate: Math.round(1000 * Math.max(0.01, Math.min(0.6, v))) / 10, est: true }; HE.set(k, r); return r; };
+  // official exact/≈ hold when listed, else the estimate
+  L.holdRate = team => L.officialRate(team, 'def') || L.holdEst(team);
   // listed defense spec -> official hold % pooled over the top-1,000 defense lineups that fully match it
   const SH = new WeakMap();
   L.specHold = spec => { if (!WM || !spec) return null; if (SH.has(spec) && SH.get(spec).wm === WM) return SH.get(spec).r; let t = 0, w = 0, n = 0;
@@ -1539,6 +1556,40 @@
     out.uncovered.sort((a, b) => a.base.localeCompare(b.base) || a.def.length - b.def.length || a.def.localeCompare(b.def));
     return out;
   };
+  // v37 war-day mode: board (L.attackBoard) + used team keys (L.teamKey) -> targets with answers left.
+  // Each target gets left (unused hits, best first), usedHits, nLeft; order: targets with answers left (best unused
+  // rating, then power reach), then the ones whose every answer is used ("spent"). teamsLeft = unused team indices.
+  L.warDay = (board, used) => {
+    const U = new Set(used || []); const isUsed = i => { const t = board.teams[i]; return !!t && U.has(L.teamKey(t.team)); };
+    const targets = board.targets.map(t => { const left = t.hits.filter(x => !isUsed(x.i)), usedHits = t.hits.filter(x => isUsed(x.i));
+      return { ...t, left, usedHits, nLeft: left.length, bestLeft: left.length ? left[0].r : null }; });
+    targets.sort((a, b) => (!a.nLeft) - (!b.nLeft) || (b.bestLeft == null ? -9 : b.bestLeft) - (a.bestLeft == null ? -9 : a.bestLeft)
+      || ((b.left[0] || {}).reach || 0) - ((a.left[0] || {}).reach || 0) || a.def.localeCompare(b.def));
+    const teamsLeft = board.teams.filter(t => t.team.some(Boolean) && !isUsed(t.i)).map(t => t.i);
+    return { targets, teamsLeft, nUsed: board.teams.filter(t => isUsed(t.i)).length, spent: targets.filter(t => !t.nLeft).length };
+  };
+  // v37 substitutes: replace cid in an attack lineup with the best owned character not in exclude (e.g. your defense set).
+  // Candidates share a team trait with cid or with 2+ other members (fallback: strongest 40 owned). Ranked by: still
+  // fully matches a listed attack entry the original lineup matched (keeps), then team score at your kits.
+  // -> [{id, score, d (score change vs original), keeps}] top k.
+  L.subFor = (team, cid, lens, exclude, k) => {
+    lens = lens || 'own'; k = k || 3; const ids = (team || []).filter(Boolean); if (!ids.includes(cid)) return [];
+    const ex = new Set([...(exclude || []), ...ids]); const rest = ids.filter(x => x !== cid);
+    const tt = id => (D.byId[id] ? D.byId[id].tr : []).filter(t => (D.traits[t] || {}).cat === 'Traits');
+    const want = new Set(tt(cid)); const cnt = {}; rest.forEach(id => tt(id).forEach(t => { cnt[t] = (cnt[t] || 0) + 1; })); Object.entries(cnt).forEach(([t, n]) => { if (n >= 2) want.add(t); });
+    const owned = D.chars.filter(c => c.owned && !ex.has(c.id));
+    let cand = owned.filter(c => tt(c.id).some(t => want.has(t)));
+    if (cand.length < 5) cand = cand.concat(owned.filter(c => !cand.includes(c)).sort((a, b) => ((b.ro || {}).pow || 0) - ((a.ro || {}).pow || 0)).slice(0, 40));
+    const pc = ((D.byId[cid] || {}).ro || {}).pow || 0; const okP = c => ((c.ro || {}).pow || 0) >= 0.4 * pc; // skip unbuilt subs; top up with the strongest owned
+    cand = cand.filter(okP); if (cand.length < 2 * k) cand = cand.concat(owned.filter(c => okP(c) && !cand.includes(c)).sort((a, b) => ((b.ro || {}).pow || 0) - ((a.ro || {}).pow || 0)).slice(0, 40));
+    const base = L.teamScore(ids, lens).score;
+    const was = C ? C.atts.filter(a => { const m = L.matchSpec(a.spec, ids); return m && m.full; }) : [];
+    const out = cand.map(c => { const t2 = rest.concat(c.id); const sc = L.teamScore(t2, lens).score;
+      const keeps = was.some(a => { const m = L.matchSpec(a.spec, t2); return m && m.full; });
+      return { id: c.id, score: sc, d: sc - base, keeps, pow: (c.ro || {}).pow || 0 }; });
+    out.sort((a, b) => (b.keeps - a.keeps) || b.score - a.score || b.pow - a.pow);
+    return out.slice(0, k);
+  };
   // Plan badge: hard counters (merged rating ▲▲▲) listed for this exact defense shape (full matches only).
   L.counterFlag = (team, src) => {
     const k = L.knownCounters(team, null, src).filter(x => x.full); if (!k.length) return null;
@@ -1548,6 +1599,11 @@
   // ------------------------------------------------------------------ v23 counters x roster
   // Attacker power needed (as a share of the defense's power) for each punch rating. ▲ ratings follow the lists'
   // own scale; ▼▼ / ▼▼▼ have no stated number ("bigger edge"), so +20% / +30% are rough estimates.
+  // v37 War Exhausted: defenders gain a stack after each win (−20% Armor/Damage/Focus/Resistance, +20% damage taken,
+  // max 4 in war; MSF_REFERENCE §1). Rough effective power after k wins = power × 0.8^k (stat hit only; the extra
+  // damage taken makes it worse, so treat as an upper bound).
+  L.EXH = { f: 0.8, max: 4 };
+  L.exhaustedPow = (pow, k) => (pow > 0 ? Math.round(pow * Math.pow(L.EXH.f, Math.max(0, Math.min(L.EXH.max, k)))) : 0);
   L.PUNCH = { 3: 0.8, 2: 0.9, 1: 0.95, 0: 1, '-1': 1.1, '-2': 1.2, '-3': 1.3 };
   L.punchNeed = (r, defPow) => (defPow > 0 && L.PUNCH[r] != null) ? Math.round(defPow * L.PUNCH[r]) : null;
   const rpow = id => ((D.byId[id] || {}).ro || {}).pow || 0;
