@@ -496,6 +496,22 @@
     return W;
   };
   L.linkWCustom = o => { const W = L.linkW(o); return L.LINK_KINDS.some(([k]) => W[k] !== L.LINK_W_DEF[k]); };
+  // v43 search-as-you-type matcher: every typed word must start a word of the label (best), else appear inside it.
+  // -> score (lower = better) or -1. "sil sur" → Silver Surfer, "gamma" → Gamma, "mh" never matches mid-word noise.
+  L.sMatch = (q, label) => {
+    const lab = String(label || '').toLowerCase(), SEP = /[\s\-–(),.:/'’+→·]+/, toks = String(q || '').toLowerCase().split(SEP).filter(Boolean);
+    if (!toks.length) return -1;
+    const words = lab.split(SEP).filter(Boolean);
+    let sc = 0;
+    for (const t of toks) {
+      const wi = words.findIndex(w => w.startsWith(t));
+      if (wi === 0) sc += 0; else if (wi > 0) sc += 1 + wi * 0.1; else if (lab.includes(t)) sc += 4; else return -1;
+    }
+    return sc + lab.length / 200;
+  };
+  // v43 suggestion list for a query over [{lab, ...}] items: best matches first, ties by shorter label
+  L.suggestRank = (q, items, k) => items.map(x => ({ x, s: L.sMatch(q, x.lab) })).filter(o => o.s >= 0)
+    .sort((a, b) => a.s - b.s || a.x.lab.localeCompare(b.x.lab)).slice(0, k || 8).map(o => o.x);
   L.teamScore = function (team, lens, opts) {
     const lines = L.teamLines(team, lens);
     const s = L.summary(lines);
@@ -1080,6 +1096,26 @@
     });
     return best;
   };
+  // v43 amounts per function: every distinct amount a function comes with on war defense (+20% / +50% Max Health …),
+  // with how many characters have it. -> [{k:'20|%', v:20, u:'%', n}] sorted by unit then size (cached per lens + tag).
+  const TAM = new Map();
+  L.tagAmounts = (tagIdx, lens) => {
+    lens = lens || 'own'; const ck = lens + '|' + tagIdx; if (TAM.has(ck)) return TAM.get(ck);
+    const t = D.tags[tagIdx]; const m = new Map();
+    if (t) D.chars.forEach(c => { const seen = new Set();
+      L.abilities(c.id, lens).forEach(({ a, steps }) => steps.forEach(st => { if (!st.def || !L.stepTags(st, a.s).has(t)) return;
+        const r = L.tagAmountU(st, t); if (!r) return; const k = r.v + '|' + r.u; if (!seen.has(k)) { seen.add(k); m.set(k, (m.get(k) || 0) + 1); } })); });
+    const U = { '%': 0, st: 1, t: 2 };
+    const out = [...m].map(([k, n]) => { const [v, u] = k.split('|'); return { k, v: +v, u, n }; }).sort((a, b) => U[a.u] - U[b.u] || a.v - b.v);
+    TAM.set(ck, out); return out;
+  };
+  // label for one amount of a tag: "+20%", "−30%", "2 stacks", "+2" (flat stat), "2 turns"
+  L.amtLabel = (tag, a) => { const p = String(tag).split(':'), b = p[0] === 'slot' ? p.slice(2) : p; const stat = b[0] === 'stat';
+    const sg = stat ? (b[2] === '-' ? '−' : '+') : '';
+    return a.u === '%' ? sg + a.v + '%' : a.u === 't' ? a.v + (a.v === 1 ? ' turn' : ' turns') : stat ? sg + a.v : a.v + (a.v === 1 ? ' stack' : ' stacks'); };
+  // f.amt = {tagIdx: ['20|%', …]}: the character needs a war-defense line with that function at one of the picked amounts
+  L.amtOk = (c, lens, amt) => Object.entries(amt || {}).every(([ti, ks]) => { if (!ks || !ks.length) return true; const t = D.tags[+ti]; if (!t) return true; const want = new Set(ks);
+    return L.abilities(c.id, lens).some(({ a, steps }) => steps.some(st => { if (!st.def || !L.stepTags(st, a.s).has(t)) return false; const r = L.tagAmountU(st, t); return !!r && want.has(r.v + '|' + r.u); })); });
   // every war-defense step of a character that produces any of the given tags
   L.matches = function (cid, lens, tagIdx) {
     if (!tagIdx || !tagIdx.length) return [];
@@ -1265,7 +1301,7 @@
     const q = (f.q || '').trim().toLowerCase();
     return D.chars.filter(c => {
       if (f.owned && !c.owned) return false;
-      if (q && !c.n.toLowerCase().includes(q) && !(c.tr || []).some(t => (D.traits[t] || {}).n && D.traits[t].n.toLowerCase().includes(q))) return false;
+      if (q && !c.n.toLowerCase().includes(q) && L.sMatch(q, c.n) < 0 && !(c.tr || []).some(t => (D.traits[t] || {}).n && (D.traits[t].n.toLowerCase().includes(q) || L.sMatch(q, D.traits[t].n) >= 0))) return false;
       const ts = L.charTags(c, lens);
       const inc = f.inc || [], exc = f.exc || [];
       if (inc.length) {
@@ -1280,6 +1316,7 @@
       if (f.plug === 'team' && L.metrics(c, lens).gated < 3) return false;
       if (f.roles && f.roles.length) { const r = L.roles(c, lens); if (f.any ? !f.roles.some(R => r[R] >= 4) : !f.roles.every(R => r[R] >= 4)) return false; }
       if (!L.statsOk(c, f.stats)) return false;
+      if (f.amt && !L.amtOk(c, lens, f.amt)) return false;
       if (inc.length > 1 && !f.any && f.within && f.within !== 'char' && !L.withinOk(c, lens, inc, f.within)) return false;
       return true;
     });

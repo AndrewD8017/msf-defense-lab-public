@@ -118,6 +118,11 @@ textarea{font:inherit;resize:vertical}
 .stg{display:grid;grid-template-columns:minmax(0,1fr) 84px 84px;gap:5px 6px;align-items:center}.stg input{padding:6px 8px}.pbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0}.prow{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}.prow .rslot.must{border-color:var(--warn);color:var(--warn)}.pres .cb{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.pres .cb span{background:var(--panel2);border-radius:8px;padding:3px 7px;font-size:12.5px}.pres .cb span i{font-style:normal;font-size:11px;margin-left:4px}
 .crow>.pill:first-child{flex:none;width:50px;text-align:center;margin-right:0}.csrc{margin-top:1px}.csrc b{color:var(--tx);font-weight:600}.csrc b.k-conflict{color:var(--bad)}
 .cgrp{margin-top:6px;font-weight:600}.wday{margin:8px 0;padding:8px;border:1px solid var(--line,#ddd);border-radius:10px}.wday summary{list-style:none;cursor:pointer}.wday summary::-webkit-details-marker{display:none}.wday summary b::before{content:'▸ ';color:var(--mut)}.wday[open] summary b::before{content:'▾ '}.wdc{margin-top:6px}.wdc .chip{font-size:12px;padding:4px 8px}.chip.used,.ahit button.used{opacity:.45;text-decoration:line-through}.subs{margin-top:6px;padding:6px;border-radius:8px;background:var(--panel2)}.subs .chip{margin:2px 2px 0 0}.asgres{display:grid;gap:4px;margin-top:6px}.asgres button{text-align:left;border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:6px 9px;font-size:12.5px;overflow-wrap:anywhere}.asgres b{color:var(--acc)}#atkView button{padding:6px 10px}#atkBox input.asgpw{width:84px;flex:0 0 84px;padding:4px 8px;font-size:12.5px;border-radius:8px}.asg .chips .chip{font-size:12px}.alts{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.alts .chip{font-size:11.5px;padding:3px 8px!important}.alts .chip.unpin{color:var(--mut)}.lnk{background:none;border:0;color:var(--acc);text-decoration:underline;padding:0!important;font-size:inherit}.asgsea{display:flex;gap:8px;align-items:center;margin-top:4px}.asgsea select{flex:0 0 auto;max-width:132px;font-size:12px;padding:3px 6px}.asgri{margin-top:2px;overflow-wrap:anywhere}
+.sgw{position:relative}.scorep{background:rgba(63,185,80,.12);border:1px solid var(--ok);color:var(--ok);border-radius:999px;padding:4px 10px;font:inherit;font-size:14px;min-height:32px}.ord{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--panel);border:1px solid var(--line);font-size:13px;color:var(--mut)}.htab{width:100%;border-collapse:collapse;margin:6px 0}.htab td{padding:5px 0;border-bottom:1px solid var(--line)}.htab td:last-child{text-align:right;font-weight:700;white-space:nowrap;padding-left:10px}.hbox{border-color:var(--ok)}#hBody ul{padding-left:18px;margin:6px 0}#hBody li{margin:4px 0}.menu{position:relative}.menu>summary{list-style:none}.menu>summary::-webkit-details-marker{display:none}.menuBody{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:290px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45);padding:6px;display:flex;flex-direction:column;gap:2px}
+.menuBody .mi{background:none;border:0;color:var(--tx);text-align:left;padding:10px;min-height:44px;font:inherit;font-size:15px;border-radius:8px}.menuBody .mi:hover{background:var(--panel2)}.menuBody .mi.bad{color:var(--bad)}.menuBody .mi0{padding:6px 10px}.menuBody .seg button{white-space:nowrap}
+.subtabs.main{margin:0 0 8px}.dmore{margin:4px 0}.dmore>summary{color:var(--acc);padding:4px 0}.pdet{margin-top:4px}.pdet>summary{color:var(--acc)}.pdet[open]>summary{margin-bottom:2px}.amg{display:flex;flex-direction:column;gap:4px;width:100%;padding:4px 0 6px;border-bottom:1px dashed var(--line)}.amg:last-child{border-bottom:0}.amr{display:flex;flex-wrap:wrap;gap:4px;padding-left:14px}.chip.am{font-size:12px;padding:3px 8px;min-height:30px}.bestm{border-color:var(--acc)}.sugg{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:12px;max-height:min(60vh,420px);overflow:auto;box-shadow:0 10px 30px rgba(0,0,0,.45);padding:4px 0}
+.sugg .sh{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em;padding:8px 12px 2px}.sugg .si{display:flex;gap:8px;align-items:center;width:100%;text-align:left;background:none;border:0;color:var(--tx);padding:10px 12px;min-height:44px;font:inherit;font-size:15px;border-radius:0}
+.sugg .si.on,.sugg .si:hover{background:var(--panel2)}.sugg mark{background:none;color:var(--acc);font-weight:700}
 </style>
 </head>
 <body>
@@ -132,7 +137,7 @@ textarea{font:inherit;resize:vertical}
   <section class="view" id="v-team">
     <div id="editBanner"></div>
     <div class="card">
-      <div class="row" style="margin-bottom:8px"><div class="grow"><b>Defense team</b> <span class="mut sm" id="teamScore"></span></div>
+      <div class="row" style="margin-bottom:8px"><div class="grow"><b>Defense team</b> <span id="teamScore"></span></div>
         <select id="squadPick" style="width:auto;max-width:48%"><option value="">Load war squad…</option></select></div>
       <div id="slots"></div>
       <div class="row" style="margin-top:6px"><button class="btn ghost sm" id="clearTeam">Clear</button><button class="btn ghost sm" id="copyTeam">Copy</button><div class="grow"></div><div id="sumBar" class="grow"></div></div>
@@ -146,13 +151,14 @@ textarea{font:inherit;resize:vertical}
   <!-- BROWSE -->
   <section class="view" id="v-browse">
     <div id="pickBanner" class="card" style="display:none;border-color:var(--acc)"><div class="row"><div class="grow sm">Pick a character for <b id="pickSlot"></b></div><button class="btn sm" id="cancelPick">Cancel</button></div></div>
-    <input type="search" id="q" placeholder="Search name or trait" autocomplete="off">
+    <div class="sgw"><input type="search" id="q" placeholder="Search characters, teams, abilities…" autocomplete="off" aria-autocomplete="list"></div>
     <div class="row" style="margin:8px 0;gap:6px">
       <button class="btn" id="openFilters" style="flex:none">Filters <span id="fCount"></span></button>
       <select id="sortKey" style="width:auto;flex:1;min-width:0"></select>
-      <button class="btn" id="sortDir" style="flex:none">↓</button>
+      <button class="btn" id="sortDir" style="flex:none" aria-label="Sort direction">↓</button>
+      <button class="btn" id="viewBtn" style="flex:none" aria-expanded="false" aria-controls="viewPanel">View ▾</button>
     </div>
-    <div class="row" style="gap:6px;margin-bottom:6px;flex-wrap:wrap">
+    <div class="row" id="viewPanel" hidden style="gap:6px;margin-bottom:6px;flex-wrap:wrap">
       <div class="seg" id="matchSeg"><button data-m="all" class="on">Match all</button><button data-m="any">Match any</button></div>
       <div class="seg" id="ownSeg"><button data-o="1">Owned</button><button data-o="0" class="on">All</button></div>
       <div class="seg" id="planSeg"><button data-p="1">Unplaced</button><button data-p="0" class="on">Any</button></div>
@@ -165,11 +171,14 @@ textarea{font:inherit;resize:vertical}
   </section>
   <!-- PLAN -->
   <section class="view" id="v-plan">
-    <div class="card" id="planHead"><div class="row"><b class="grow">Defense set</b><span class="mut sm" id="planStats"></span></div>
-      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px"><button class="btn sm" id="planImport">Import my war squads</button><button class="btn sm" id="planAdd">+ Team</button><button class="btn sm" id="planSort">Sort by score</button><button class="btn sm" id="planBuild">Auto-fill all</button><button class="btn sm" id="planCopy">Copy</button><button class="btn sm" id="planThreats">Copy threats</button><button class="btn ghost sm" id="planClear">Clear</button></div>
-      <div class="row" style="margin-top:8px;gap:6px"><span class="sm mut">Auto-fill</span><div class="seg" id="fillSeg"><button data-m="trait">Trait teams</button><button data-m="score">Best score</button><button data-m="synergy">Interactions</button></div></div>
-      <div class="xs mut" style="margin-top:6px">Each character can defend once. Duplicates are outlined red. Auto-fill uses only characters not placed elsewhere.</div></div>
-    <div class="subtabs" id="planTabs" style="margin-top:4px"><button data-p="set" class="on">My defense set</button><button data-p="board">Trait-team leaderboard</button><button data-p="atk">My attack teams</button></div>
+    <div class="subtabs main" id="planTabs"><button data-p="set" class="on">Defense set</button><button data-p="board">Leaderboard</button><button data-p="atk">Attack teams</button></div>
+    <div class="card" id="planHead"><div class="row"><b class="grow">Defense set</b><button class="btn ghost sm" id="planHelp" aria-label="How the scores work">ⓘ Scores</button></div><div class="mut xs" id="planStats"></div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px"><button class="btn sm pri" id="planImport">Import my war squads</button><button class="btn sm" id="planAdd">+ Team</button><button class="btn sm" id="planBuild">Auto-fill all</button>
+        <details class="menu" id="planMore"><summary class="btn sm">More ▾</summary><div class="menuBody">
+          <button class="mi" id="planSort">Sort teams by score</button><button class="mi" id="planCopy">Copy defense set</button><button class="mi" id="planThreats">Copy threats per team</button>
+          <div class="mi0"><div class="xs mut" style="margin-bottom:4px">Auto-fill picks by</div><div class="seg" id="fillSeg"><button data-m="trait">Trait teams</button><button data-m="score">Best score</button><button data-m="synergy">Interactions</button></div></div>
+          <div class="mi0 xs mut">Each character can defend once — duplicates are outlined red. Auto-fill only uses characters not placed elsewhere.</div>
+          <button class="mi bad" id="planClear">Clear the whole set…</button></div></details></div></div>
     <div id="planList"></div>
     <div id="atkBox" style="display:none"></div>
     <div id="boardBox" style="display:none">
@@ -219,6 +228,8 @@ textarea{font:inherit;resize:vertical}
   <a href="#matchup" data-v="matchup"><b>⚔</b>Matchup</a>
   <a href="#results" data-v="results"><b>✓</b>Results</a>
 </nav>
+<!-- v43 how-scores-work sheet -->
+<div class="sheet" id="hSheet" role="dialog" aria-label="How scores work"><div class="hd"><b class="grow">How the scores work</b><button class="btn pri" id="hDone">Done</button></div><div class="bd" id="hBody"></div></div>
 <!-- filter sheet -->
 <div class="sheet" id="fSheet">
   <div class="hd"><b class="grow">Filters</b><button class="btn ghost" id="fReset">Reset</button><button class="btn pri" id="fDone">Done</button></div>
@@ -252,6 +263,43 @@ function copyText(t){
   try{navigator.clipboard.writeText(t).then(done,()=>showText(t))}catch(e){showText(t)}
 }
 function showText(t){$('#dName').textContent='Copy this';$('#dAdd').style.display='none';$('#dBody').innerHTML=`<textarea style="width:100%;height:60vh;background:var(--panel2);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:8px" readonly>${esc(t)}</textarea>`;$('#dSheet').classList.add('on');S.detail=null;const ta=$('#dBody textarea');ta.focus();ta.select()}
+// v43 type-ahead suggestions. provider(q) -> [{g (group), lab, sub?, n?, key}] ; onPick(item) ; Enter with nothing highlighted keeps plain text
+function attachSuggest(inp,provider,onPick,opt){if(!inp||inp._sg)return;inp._sg=1;opt=opt||{};let w=inp.parentElement;if(!w.classList.contains('sgw')){w=document.createElement('div');w.className='sgw';inp.parentNode.insertBefore(w,inp);w.appendChild(inp)}
+  const box=document.createElement('div');box.className='sugg';box.hidden=true;box.setAttribute('role','listbox');w.appendChild(box);let items=[],act=-1;
+  const hl=(lab,q)=>{let h=esc(lab);String(q).toLowerCase().split(/[\s\-–(),.:/'’+→·]+/).filter(Boolean).forEach(t=>{const re=new RegExp('(^|[\\s\\-–(/·+→])('+t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','i');h=h.replace(re,'$1<mark>$2</mark>')});return h};
+  const hide=()=>{box.hidden=true;act=-1;inp.setAttribute('aria-expanded','false')};
+  const draw=()=>{const q=inp.value.trim();if(q.length<(opt.min||1)){hide();return}items=provider(q)||[];if(!items.length){box.innerHTML=`<div class="sh">No matches — keep typing or press Enter to search the text</div>`;box.hidden=false;return}
+    let g='';box.innerHTML=items.map((x,i)=>{const hd=x.g!==g?`<div class="sh">${esc(x.g)}</div>`:'';g=x.g;return hd+`<button type="button" class="si${i===act?' on':''}" data-si="${i}" role="option"><span class="grow">${hl(x.lab,q)}${x.sub?` <span class="mut xs">${esc(x.sub)}</span>`:''}</span>${x.n!=null?`<span class="mut xs">${x.n}</span>`:''}</button>`}).join('');
+    box.hidden=false;inp.setAttribute('aria-expanded','true');box.querySelectorAll('[data-si]').forEach(b=>{b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{const it=items[+b.dataset.si];hide();onPick(it)}})};
+  inp.addEventListener('input',()=>{act=-1;draw()});inp.addEventListener('focus',draw);inp.addEventListener('blur',()=>setTimeout(hide,120));
+  inp.addEventListener('keydown',e=>{if(box.hidden)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();act=Math.max(0,Math.min(items.length-1,act+(e.key==='ArrowDown'?1:-1)));draw();const a=box.querySelector('.si.on');if(a)a.scrollIntoView({block:'nearest'})}else if(e.key==='Enter'){if(act>=0&&items[act]){e.preventDefault();const it=items[act];hide();onPick(it)}else hide()}else if(e.key==='Escape')hide()});}
+// suggestion sources (shared): characters, team traits, roles, ability functions
+function sgChars(q,k){return L.suggestRank(q,D.chars.map(c=>({g:'Characters',lab:c.n,sub:c.owned&&c.ro?fmt(c.ro.pow):'unowned',key:'c:'+c.id})),k||5)}
+function sgTraits(q,k){return L.suggestRank(q,Object.entries(D.traits).filter(([id,t])=>t.m.length&&!t.ev).map(([id,t])=>({g:'Teams & traits',lab:t.n,n:t.m.length,key:'t:'+id})),k||4)}
+function sgTags(q,k){const cnt=D.tagCount[S.lens==='own'?'own':'max'];return L.suggestRank(q,D.tags.map((t,i)=>cnt[i]?{g:'Ability functions',lab:L.tagLabel(t),n:cnt[i],key:'f:'+i}:null).filter(Boolean),k||5)}
+function sgRoles(q){return L.suggestRank(q,L.ROLES.map(R=>({g:'Defensive roles',lab:R,sub:'level 4+',key:'r:'+R})),2)}
+document.addEventListener('toggle',e=>{const d=e.target;if(!d.matches||!d.matches('details.menu')||!d.open)return;const b=d.querySelector('.menuBody'),r=d.getBoundingClientRect();b.style.left=r.left+r.width/2<innerWidth/2?'0':'auto';b.style.right=r.left+r.width/2<innerWidth/2?'auto':'0'},true);
+document.addEventListener('click',e=>{$$('details.menu[open]').forEach(d=>{if(!d.contains(e.target))d.open=false;else if(e.target.closest('.mi')&&e.target.id!=='planClear'&&!e.target.closest('.seg'))setTimeout(()=>d.open=false,60)})});
+// v43 plain-language guide to every score, with this team's own breakdown when given
+function openHelp(team,focus){const t=(team||[]).filter(Boolean).length?team:null;let mine='';
+  if(t){const sc=L.teamScore(t,S.lens),p=sc.parts,r=v=>Math.round(v);mine=`<div class="card hbox"><b>This team: ${sc.score}</b><table class="htab"><tbody>
+    <tr><td>${sc.s.active} lines working on defense</td><td>+${r(p.lines)}</td></tr>
+    <tr><td>${sc.links} ways the kits help each other</td><td>+${r(p.links)}</td></tr>
+    <tr><td>${sc.covered} of ${sc.capTotal} defensive jobs covered</td><td>+${r(p.roles)}</td></tr>
+    <tr><td>Shared team traits</td><td>+${r(p.cohesion)}</td></tr>
+    ${p.dormant?`<tr><td>${sc.s.dormant} lines switched off (team piece missing)</td><td>${r(p.dormant)}</td></tr>`:''}
+    ${p.conflicts?`<tr><td>${sc.conflicts} kit${sc.conflicts>1?'s':''} blocking a teammate</td><td>${r(p.conflicts)}</td></tr>`:''}</tbody></table>
+    <div class="xs mut">Read at ${S.lens==='own'?'your roster ranks':'max kits'}. Switch the lens at the top to compare.</div></div>`}
+  $('#hBody').innerHTML=mine+`
+  <details class="grp" open><summary>Team score — the green number</summary><div class="in sm"><p>Points for what the five kits do <b>together</b> on war defense. Bigger is better; most real teams land between 100 and 250. It adds up:</p>
+    <ul><li><b>Working lines</b> — every ability line that actually runs on defense (a small amount each).</li><li><b>Teamwork</b> — one kit switching on, setting up, feeding or boosting a teammate (the biggest share).</li><li><b>Jobs covered</b> — taunt, heals, cleanse, revive, speed control… 37 defensive jobs; 2 points for each one somebody does.</li><li><b>Same team</b> — a bit extra for members who share a team trait.</li></ul>
+    <p>and takes away for <b>switched-off lines</b> (they need a teammate you don't have) and <b>conflicts</b> (one kit blocking what a teammate gives).</p><p class="mut xs">The score only reads the kits. It doesn't know power, gear or who attacks — that's what Hold % and Matchup are for.</p></div></details>
+  <details class="grp"><summary>Role levels 1–5 (Tank, Sustain, Speed…)</summary><div class="in sm"><p>How strong a character's kit is at that job <b>compared with your other characters</b>: 5 ≈ top 10%, 4 ≈ top 25%, 3 ≈ middle. A level is about the kit, not the character's power.</p></div></details>
+  <details class="grp"><summary>Hold % · win % · est.</summary><div class="in sm"><p><b>Hold %</b> is Scopely's own number: how often that exact lineup held in real wars (top 1,000 defenses). "≈" means pooled over lineups that share 4 of the 5.</p><p><b>est.</b> appears when your lineup isn't in that list — a rough guess from the kit, tuned on the official numbers (right about 3 times in 4 when comparing two teams).</p></div></details>
+  <details class="grp"><summary>Matchup verdict — Holds up / Contested / Risky</summary><div class="in sm"><p>Weighs how many answers the attacker has to your kit, how many of their restrictions hit what you rely on and how well their team works together, against your restrictions that hit them. Tuned on ${L.VERDICT_FIT?L.VERDICT_FIT.pairs.toLocaleString():'1,124'} community-rated matchups; agrees with them about two times in three.</p></div></details>
+  <details class="grp"><summary>Counter ratings ▲▲▲ … ▼▼▼</summary><div class="in sm"><p>Community "punch" ratings: ▲▲▲ = the attack wins even ~20% under your power, ⊜ = about even power, ▼ = it needs more power than you. "wins from" turns that into a power number.</p></div></details>
+  <details class="grp"><summary>Leaderboard</summary><div class="in sm"><p>Every team trait you can field, its best five by team score, then checked against the meta attacks.</p></div></details>`;
+  $('#hSheet').classList.add('on');if(focus){const d=[...$$('#hBody details')].find(x=>x.textContent.includes(focus));if(d){d.open=true;d.scrollIntoView({block:'start'})}}}
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',1600)}
 function save(){if(S.editIdx!=null&&S.plan[S.editIdx])S.plan[S.editIdx]=S.team.slice();store.set('plan',S.plan);store.set('editIdx',S.editIdx);store.set('att',S.att);store.set('lens',S.lens);store.set('team',S.team);store.set('f',S.f);store.set('sort',S.sort);store.set('dir',S.dir);store.set('showOff',S.showOff);store.set('lineFilter',S.lineFilter)}
 
@@ -292,6 +340,15 @@ function initStatic(){
   sk.value=S.sort;sk.onchange=()=>{S.sort=sk.value;S.dir=0;save();renderBrowse()};
   $('#sortDir').onclick=()=>{const def=L.SORTS[S.sort][2];S.dir=-(S.dir||def);save();renderBrowse()};
   $('#q').value=S.f.q||'';$('#q').oninput=e=>{S.f.q=e.target.value;save();renderBrowse()};
+  // v43 type-ahead: characters open their page, teams / roles / functions become filters (the typed text clears)
+  attachSuggest($('#q'),q=>[...sgChars(q,5),...sgTraits(q,4),...sgRoles(q),...sgTags(q,5)],it=>{const [k,v]=[it.key.slice(0,1),it.key.slice(2)];const clr=()=>{S.f.q='';$('#q').value='';};
+    if(k==='c'){if(S.pick!=null||S.attPick!=null||S.resPick){clr();save();renderBrowse();addToTeam(v);return}openDetail(v);return}
+    if(k==='t'){if(!S.f.traits.inc.includes(v))S.f.traits.inc.push(v);S.f.traits.exc=S.f.traits.exc.filter(x=>x!==v)}
+    if(k==='r'){S.f.roles=S.f.roles||[];if(!S.f.roles.includes(v))S.f.roles.push(v)}
+    if(k==='f'){const i=+v;if(!S.f.inc.includes(i))S.f.inc.push(i);S.f.exc=S.f.exc.filter(x=>x!==i)}
+    clr();save();renderBrowse();toast('Filter added: '+it.lab)});
+  $('#viewBtn').onclick=()=>{const P=$('#viewPanel');P.hidden=!P.hidden;$('#viewBtn').setAttribute('aria-expanded',String(!P.hidden));store.set('viewOpen',!P.hidden)};
+  if(store.get('viewOpen',false)){$('#viewPanel').hidden=false;$('#viewBtn').setAttribute('aria-expanded','true')}
   $$('#matchSeg button').forEach(b=>b.onclick=()=>{S.f.any=b.dataset.m==='any';save();renderBrowse()});
   $$('#ownSeg button').forEach(b=>b.onclick=()=>{S.f.owned=b.dataset.o==='1';save();renderBrowse()});
   $$('#planSeg button').forEach(b=>b.onclick=()=>{S.f.unplaced=b.dataset.p==='1';save();renderBrowse()});
@@ -310,7 +367,9 @@ function initStatic(){
   $$('#boardAnc button').forEach(b=>b.onclick=()=>{S.boardAnc=b.dataset.a;$$('#boardAnc button').forEach(x=>x.classList.toggle('on',x===b));if(S.board){S.board=null;$('#boardOut').innerHTML='<div class="empty">Anchor rule changed — tap Rebuild.</div>'}});
   $('#boardSort').onchange=()=>renderBoard();
   $('#boardBuild').onclick=buildBoard;
-  $('#planClear').onclick=()=>{S.plan=[];S.editIdx=null;save();renderPlan()};
+  $('#planHelp').onclick=()=>openHelp(null);
+  $('#hDone').onclick=()=>$('#hSheet').classList.remove('on');
+  $('#planClear').onclick=()=>{const b=$('#planClear');if(!b.dataset.arm){b.dataset.arm=1;b.textContent='Tap again to clear all '+S.plan.length+' teams';setTimeout(()=>{if(b.isConnected){delete b.dataset.arm;b.textContent='Clear the whole set…'}},4000);return}delete b.dataset.arm;b.textContent='Clear the whole set…';const old=S.plan.slice();S.plan=[];S.editIdx=null;save();renderPlan();$('#planMore').open=false;toast('Defense set cleared');S.planUndo=old};
   const ms=$('#mSquad');Object.entries(D.squads).forEach(([tab,list])=>{if(tab==='roster')return;list.forEach((sq,i)=>{if(!sq.some(Boolean))return;const o=document.createElement('option');o.value=tab+'|'+i;o.textContent=tab+' '+(i+1)+': '+sq.filter(Boolean).map(L.name).join(', ');ms.appendChild(o)})});
   const mt=$('#mTrait');Object.entries(D.traits).filter(([,t])=>t.cat==='Traits'&&!t.ev&&t.m.filter(id=>D.byId[id]).length>=4).sort((a,b)=>a[1].n.localeCompare(b[1].n)).forEach(([id,t])=>{const o=document.createElement('option');o.value=id;o.textContent=t.n+' ('+t.m.filter(x=>D.byId[x]).length+')';mt.appendChild(o)});
   mt.onchange=()=>{if(!mt.value)return;const mem=D.traits[mt.value].m.filter(id=>D.byId[id]&&!S.team.includes(id)).sort((a,b)=>((D.byId[b].ro||{}).pow||0)-((D.byId[a].ro||{}).pow||0));S.att=[0,1,2,3,4].map(i=>mem[i]||null);toast(D.traits[mt.value].n+' attacker (your 5 strongest as stand-ins)');mt.value='';save();renderMatchup()};
@@ -342,9 +401,9 @@ function renderTeam(){
     if(!id){d.className='slot empty';d.textContent='+ Add character';d.onclick=()=>startPick(i);sl.appendChild(d);return}
     const c=D.byId[id];const lines=L.teamLines(S.team,S.lens).filter(l=>l.id===id);const s=L.summary(lines);
     d.className='slot';
-    d.innerHTML=`<div class="grow"><div class="nm">${esc(c.n)}</div><div class="xs mut">${c.ro?`⚡${L.stat(c,'speed')} · ${fmt(c.ro.pow)} · G${c.ro.gear}`:'not owned'} · <span style="color:var(--ok)">${s.active}</span>/<span style="color:var(--warn)">${s.dormant}</span>/<span style="color:var(--enemy)">${s.enemy}</span></div></div>
-      <button class="btn sm" data-a="up" ${i===0?'disabled':''}>↑</button><button class="btn sm" data-a="dn" ${i===4?'disabled':''}>↓</button><button class="x" data-a="rm">×</button>`;
-    d.querySelector('.grow').onclick=()=>openDetail(id);
+    d.innerHTML=`<span class="ord" title="Slot ${i+1}">${i+1}</span><div class="grow"><div class="nm">${esc(c.n)}</div><div class="xs mut">${c.ro?`⚡${L.stat(c,'speed')} · ${fmt(c.ro.pow)}`:'not owned'} · <span style="color:var(--ok)">${s.active} working</span>${s.dormant?` · <span style="color:var(--warn)">${s.dormant} off</span>`:''}${s.enemy?` · <span style="color:var(--enemy)">${s.enemy} vs attacker</span>`:''}</div></div>
+      <details class="menu"><summary class="btn sm" aria-label="Options for ${esc(c.n)}">⋯</summary><div class="menuBody"><button class="mi" data-a="det">Open ${esc(c.n)}</button><button class="mi" data-a="up" ${i===0?'disabled':''}>Move up</button><button class="mi" data-a="dn" ${i===4?'disabled':''}>Move down</button><button class="mi" data-a="sw">Swap for someone else</button><button class="mi bad" data-a="rm">Remove</button></div></details>`;
+    d.querySelector('.grow').onclick=()=>openDetail(id);d.querySelector('[data-a=det]').onclick=()=>openDetail(id);d.querySelector('[data-a=sw]').onclick=()=>startPick(i);
     d.querySelector('[data-a=rm]').onclick=()=>{S.team[i]=null;save();renderTeam()};
     d.querySelector('[data-a=up]').onclick=()=>{[S.team[i-1],S.team[i]]=[S.team[i],S.team[i-1]];save();renderTeam()};
     d.querySelector('[data-a=dn]').onclick=()=>{[S.team[i+1],S.team[i]]=[S.team[i],S.team[i+1]];save();renderTeam()};
@@ -352,11 +411,11 @@ function renderTeam(){
   });
   const filled=S.team.filter(Boolean).length;
   if(filled){const sc=L.teamScore(S.team,S.lens);const t=sc.s.active+sc.s.dormant+sc.s.enemy||1;
-    $('#teamScore').textContent=`score ${sc.score} · ${sc.links} links${sc.conflicts?` · ${sc.conflicts} conflicts`:''} · ${sc.covered}/${sc.capTotal} roles`;
+    $('#teamScore').innerHTML=`<button class="scorep" id="scoreHelp" title="What this score means">Score <b>${sc.score}</b> <span aria-hidden="true">ⓘ</span></button>`;$('#scoreHelp').onclick=()=>openHelp(S.team);
     $('#sumBar').innerHTML=`<div class="bar" title="active / attacker-dependent / dormant"><i style="width:${100*sc.s.active/t}%;background:var(--ok)"></i><i style="width:${100*sc.s.enemy/t}%;background:var(--enemy)"></i><i style="width:${100*sc.s.dormant/t}%;background:var(--warn)"></i></div>`;
     const w=L.teamWhy(S.team,S.lens);
     $('#teamWhy').innerHTML=(w.top.length?`<div><span class="mut">Works because:</span> ${w.top.map(esc).join(' · ')}</div>`:'<div class="mut">No strong links yet.</div>')+(w.gaps.length?`<div style="color:var(--warn)">Gaps: ${w.gaps.map(esc).join(', ')}</div>`:'');
-  }else{$('#teamScore').textContent='';$('#sumBar').innerHTML='';$('#teamWhy').innerHTML=''}
+  }else{$('#teamScore').innerHTML='';$('#sumBar').innerHTML='';$('#teamWhy').innerHTML=''}
   renderTeamPanel();
 }
 function startPick(i){S.pick=i;location.hash='#browse'}
@@ -380,7 +439,7 @@ function renderLines(P){
   const lines=L.teamLines(S.team,S.lens);const lf=S.lineFilter;
   const n=L.summary(lines);
   const COL={active:'var(--ok)',enemy:'var(--enemy)',dormant:'var(--warn)',off:'var(--mut)'};
-  let h=`<div class="chips" style="margin-bottom:6px">${[['active','Active'],['enemy','Attacker-dependent'],['dormant','Dormant'],['off','Not on defense']].map(([k,lab])=>`<button class="chip" data-lf="${k}" style="${lf[k]?`border-color:${COL[k]};color:${COL[k]}`:'opacity:.6'}">${lab}<span class="c">${n[k]}</span></button>`).join('')}</div>`;
+  let h=`<div class="chips" style="margin-bottom:6px">${[['active','Active'],['enemy','Attacker-dependent'],['dormant','Dormant'],['off','Not on defense']].filter(([k])=>k==='active'||n[k]).map(([k,lab])=>`<button class="chip" data-lf="${k}" style="${lf[k]?`border-color:${COL[k]};color:${COL[k]}`:'opacity:.6'}">${lab}<span class="c">${n[k]}</span></button>`).join('')}</div>`;
   S.team.forEach(id=>{if(!id)return;const c=D.byId[id];const mine=lines.filter(l=>l.id===id&&lf[l.ev.st]);
     h+=`<div class="mh">${esc(c.n)} <span class="mut xs">${mine.length} lines</span></div>`;
     let lastA=null;
@@ -482,7 +541,7 @@ function renderBrowse(keep){if(!keep)S.shown=40;
   // active chips
   const ac=$('#activeChips');ac.innerHTML='';
   const mk=(lab,cls,fn)=>{const b=document.createElement('button');b.className='chip '+cls;b.textContent=lab+' ×';b.onclick=fn;ac.appendChild(b)};
-  S.f.inc.forEach(i=>mk(L.tagLabel(D.tags[i]),'inc',()=>{S.f.inc=S.f.inc.filter(x=>x!==i);save();renderBrowse()}));
+  S.f.inc.forEach(i=>{const ak=(S.f.amt||{})[i]||[];const al=ak.map(k=>{const [v,u]=k.split('|');return L.amtLabel(D.tags[i],{v:+v,u})});mk(L.tagLabel(D.tags[i])+(al.length?': '+al.join(', '):''),'inc',()=>{S.f.inc=S.f.inc.filter(x=>x!==i);if(S.f.amt)delete S.f.amt[i];save();renderBrowse()})});
   S.f.exc.forEach(i=>mk(L.tagLabel(D.tags[i]),'exc',()=>{S.f.exc=S.f.exc.filter(x=>x!==i);save();renderBrowse()}));
   if(S.f.plug)mk(S.f.plug==='plug'?'Plug-and-play':'Needs its team','inc',()=>{S.f.plug=null;save();renderBrowse()});
   SA.forEach(x=>{const lab=(L.STAT_KEYS.find(k=>k[0]===x.k)||[])[1]||x.k;mk(lab+(x.min!=null&&x.max!=null?` ${fmt(x.min)}–${fmt(x.max)}`:x.min!=null?` ≥ ${fmt(x.min)}`:` ≤ ${fmt(x.max)}`),'inc',()=>{delete S.f.stats[x.k];save();renderBrowse()})});
@@ -497,6 +556,7 @@ function renderBrowse(keep){if(!keep)S.shown=40;
   $('#resCount').textContent=`${list.length} characters · functions read from ${S.lens==='own'?'your roster ranks':'max-rank kits'}, war-defense lines only${S.f.within&&S.f.within!=='char'&&S.f.inc.length>1&&!S.f.any?` · required functions in ${S.f.within==='line'?'one line':'one ability'}`:''}${L.statsActive(S.f.stats).length?' · stats from your roster':''}${S.f.inc.length&&S.rowMode==='full'?' · tap a matched line to jump to it':''}`;
   const R=$('#results');const key=L.SORTS[S.sort];
   $$('#rowSeg button').forEach(b=>b.classList.toggle('on',b.dataset.r===S.rowMode));
+  {const nd=[S.f.any?'any':'',S.f.owned?'owned':'',S.f.unplaced?'unplaced':'',S.rowMode&&S.rowMode!=='full'?S.rowMode:''].filter(Boolean);$('#viewBtn').textContent='View'+(nd.length?' ('+nd.length+')':'')+' ▾';$('#viewBtn').title=nd.length?'Changed: '+nd.join(', '):'Match, owned, plan and layout options';}
   renderPoolBar(list);
   if(S.rowMode==='table'){renderTable(R,list);return}
   const nInc=S.f.inc.length;const SHOW=40;S.shown=S.shown||SHOW;
@@ -649,15 +709,17 @@ const openGroups=new Set(['Functions','Stats']);
 function renderFilterGroups(){
   const q=$('#fq').value.trim().toLowerCase();const cnt=D.tagCount[S.lens==='own'?'own':'max'];
   const groups={};
-  D.tags.forEach((t,i)=>{if(!cnt[i])return;const lab=L.tagLabel(t);if(q&&!lab.toLowerCase().includes(q)&&!t.toLowerCase().includes(q))return;const g=L.tagGroup(t);(groups[g]=groups[g]||[]).push({i,lab,n:cnt[i]})});
+  D.tags.forEach((t,i)=>{if(!cnt[i])return;const lab=L.tagLabel(t);if(q&&L.sMatch(q,lab)<0&&!t.toLowerCase().includes(q))return;const g=L.tagGroup(t);(groups[g]=groups[g]||[]).push({i,lab,n:cnt[i]})});
   // traits by category
-  const tg={};Object.entries(D.traits).forEach(([id,t])=>{const n=t.m.length;if(!n||t.ev)return;if(q&&!t.n.toLowerCase().includes(q))return;const g='Traits · '+(t.cat==='Traits'?'Teams':t.cat);(tg[g]=tg[g]||[]).push({t:id,lab:t.n,n})});
+  const tg={};Object.entries(D.traits).forEach(([id,t])=>{const n=t.m.length;if(!n||t.ev)return;if(q&&L.sMatch(q,t.n)<0)return;const g='Traits · '+(t.cat==='Traits'?'Teams':t.cat);(tg[g]=tg[g]||[]).push({t:id,lab:t.n,n})});
   let h='';const order=['Traits · Teams','Traits · Role','Traits · Origin','Traits · Type','Traits · Domain','Traits · Invisible/Other'];
   const box=(name,items,isTrait)=>{const open=q||openGroups.has(name);
     items.sort((a,b)=>a.lab.localeCompare(b.lab));
     return `<details class="grp" ${open?'open':''} data-g="${esc(name)}"><summary>${esc(name)}<span class="mut sm">${items.length}</span></summary><div class="in chips">${items.map(x=>{
       const st=isTrait?(S.f.traits.inc.includes(x.t)?'inc':S.f.traits.exc.includes(x.t)?'exc':''):(S.f.inc.includes(x.i)?'inc':S.f.exc.includes(x.i)?'exc':'');
-      return `<button class="chip ${st}" ${isTrait?`data-t="${x.t}"`:`data-i="${x.i}"`}>${esc(x.lab)}<span class="c">${x.n}</span></button>`}).join('')}</div></details>`};
+      const chip=`<button class="chip ${st}" ${isTrait?`data-t="${x.t}"`:`data-i="${x.i}"`}>${esc(x.lab)}<span class="c">${x.n}</span></button>`;
+      if(isTrait)return chip;const am=(name==='Stat auras'||st==='inc')?L.tagAmounts(x.i,S.lens):[];if(am.length<2)return chip;const sel=(S.f.amt||{})[x.i]||[];
+      return `<div class="amg">${chip}<div class="amr" aria-label="Amounts">${am.map(a=>`<button class="chip am ${sel.includes(a.k)?'inc':''}" data-amt="${x.i}|${a.k}" title="${a.n} character${a.n>1?'s':''} at ${esc(L.amtLabel(D.tags[x.i],a))}">${esc(L.amtLabel(D.tags[x.i],a))}<span class="c">${a.n}</span></button>`).join('')}</div></div>`}).join('')}</div></details>`};
   // v32: stat thresholds (roster) + how required functions combine
   if(!q||/stat|speed|focus|power|resist|health|armor|damage|crit|line|abilit|combine/.test(q)){const st=S.f.stats||(S.f.stats={});const nS=L.statsActive(st).length;
     h+=`<details class="grp" ${q||nS||openGroups.has('Stats')?'open':''} data-g="Stats"><summary>Stats &amp; combining<span class="mut sm">${nS?nS+' set · ':''}your roster</span></summary><div class="in">
@@ -669,16 +731,23 @@ function renderFilterGroups(){
   if(rl.length){const open=q||openGroups.has('Defensive roles');S.f.roles=S.f.roles||[];
     h+=`<details class="grp" ${open?'open':''} data-g="Defensive roles"><summary>Defensive roles<span class="mut sm">level 4+ (≈ top 25%)</span></summary><div class="in chips">${rl.map(R=>`<button class="chip ${S.f.roles.includes(R)?'inc':''}" data-role="${R}" style="border-color:${RCOL[R]}">${R}</button>`).join('')}</div></details>`;}
   if(!q||/plug|team|depend/.test(q))h+=`<details class="grp" ${q||openGroups.has('Team dependence')?'open':''} data-g="Team dependence"><summary>Team dependence<span class="mut sm">ally-gated lines</span></summary><div class="in chips"><button class="chip ${S.f.plug==='plug'?'inc':''}" data-plug="plug">Plug-and-play (none)</button><button class="chip ${S.f.plug==='team'?'inc':''}" data-plug="team">Needs its team (3+)</button></div></details>`;
+  if(q){const best=[...sgTags(q,6).map(x=>({i:+x.key.slice(2),lab:x.lab,n:x.n})),...sgTraits(q,3).map(x=>({t:x.key.slice(2),lab:x.lab,n:x.n}))];
+    if(best.length)h=`<div class="grp bestm"><div class="sm" style="padding:10px 12px 0"><b>Best matches</b> <span class="mut xs">tap to require · again to exclude</span></div><div class="in chips">${best.map(x=>{const st=x.t?(S.f.traits.inc.includes(x.t)?'inc':S.f.traits.exc.includes(x.t)?'exc':''):(S.f.inc.includes(x.i)?'inc':S.f.exc.includes(x.i)?'exc':'');return `<button class="chip ${st}" ${x.t?`data-t="${x.t}"`:`data-i="${x.i}"`}>${esc(x.lab)}<span class="c">${x.n}</span></button>`}).join('')}</div></div>`+h;}
   L.GROUPS.forEach(g=>{if(groups[g])h+=box(g,groups[g],false)});
   order.forEach(g=>{if(tg[g])h+=box(g,tg[g],true)});
   $('#fGroups').innerHTML=h||'<div class="empty">No filters match.</div>';
   $$('#fGroups details').forEach(d=>d.ontoggle=()=>{d.open?openGroups.add(d.dataset.g):openGroups.delete(d.dataset.g)});
-  $$('#fGroups [data-i]').forEach(b=>b.onclick=()=>{cycleTag(+b.dataset.i);const i=+b.dataset.i;b.className='chip '+(S.f.inc.includes(i)?'inc':S.f.exc.includes(i)?'exc':'')});
+  $$('#fGroups [data-i]').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;cycleTag(i);if(!S.f.inc.includes(i)&&S.f.amt&&S.f.amt[i]){delete S.f.amt[i];save()}
+    if(L.tagAmounts(i,S.lens).length>1){const sc=$('#fSheet .bd'),y=sc.scrollTop;renderFilterGroups();sc.scrollTop=y;return}
+    $$('#fGroups [data-i="'+i+'"]').forEach(x=>x.className='chip '+(S.f.inc.includes(i)?'inc':S.f.exc.includes(i)?'exc':''))});
+  $$('#fGroups [data-amt]').forEach(b=>b.onclick=()=>{const [ti,k]=[+b.dataset.amt.split('|')[0],b.dataset.amt.split('|').slice(1).join('|')];S.f.amt=S.f.amt||{};const cur=S.f.amt[ti]||[];
+    S.f.amt[ti]=cur.includes(k)?cur.filter(x=>x!==k):[...cur,k];if(!S.f.amt[ti].length)delete S.f.amt[ti];else{if(!S.f.inc.includes(ti))S.f.inc.push(ti);S.f.exc=S.f.exc.filter(x=>x!==ti)}save();
+    const sc=$('#fSheet .bd'),y=sc.scrollTop;renderFilterGroups();sc.scrollTop=y});
   $$('#fGroups [data-st]').forEach(inp=>inp.oninput=()=>{const [k,m]=inp.dataset.st.split('|');const st=S.f.stats||(S.f.stats={});const v=inp.value.trim();st[k]=st[k]||{};st[k][m]=v===''?null:+v;if(st[k].min==null&&st[k].max==null)delete st[k];save()});
   $$('#withinSeg [data-w]').forEach(b=>b.onclick=()=>{S.f.within=b.dataset.w;save();$$('#withinSeg [data-w]').forEach(x=>x.classList.toggle('on',x===b))});
   $$('#fGroups [data-plug]').forEach(b=>b.onclick=()=>{S.f.plug=S.f.plug===b.dataset.plug?null:b.dataset.plug;save();renderFilterGroups()});
   $$('#fGroups [data-role]').forEach(b=>b.onclick=()=>{S.f.roles=S.f.roles||[];const R=b.dataset.role;S.f.roles=S.f.roles.includes(R)?S.f.roles.filter(x=>x!==R):[...S.f.roles,R];save();b.className='chip '+(S.f.roles.includes(R)?'inc':'')});
-  $$('#fGroups [data-t]').forEach(b=>b.onclick=()=>{cycleTrait(b.dataset.t);const t=b.dataset.t;b.className='chip '+(S.f.traits.inc.includes(t)?'inc':S.f.traits.exc.includes(t)?'exc':'')});
+  $$('#fGroups [data-t]').forEach(b=>b.onclick=()=>{cycleTrait(b.dataset.t);const t=b.dataset.t;$$('#fGroups [data-t="'+t+'"]').forEach(x=>x.className='chip '+(S.f.traits.inc.includes(t)?'inc':S.f.traits.exc.includes(t)?'exc':''))});
 }
 
 // ---------------------------------------------------------------- DETAIL
@@ -691,8 +760,9 @@ function renderDetail(){
   const tr=(c.tr||[]).map(t=>`<span class="pill" data-tr="${t}">${esc((D.traits[t]||{}).n||t)}</span>`).join('');
   let h=`<div class="chips">${tr}</div>`;
   if(c.ro){const st=c.ro.st||{};
-    h+=`<div class="stats">${[['Power',fmt(c.ro.pow)],['Speed',st.speed],['Health',fmt(st.health)],['Damage',fmt(st.damage)],['Armor',fmt(st.armor)],['Focus',fmt(st.focus)],['Resist',fmt(st.resist)],['Crit',st.critChance!=null?st.critChance+'%':'–'],['Level',c.ro.lvl],['Gear',c.ro.gear],['Stars',(c.ro.rs||0)+'★'+(c.ro.dia?'+'+c.ro.dia+'◆':'')],['ISO',c.ro.iso||'–']].map(([k,v])=>`<div><b>${esc(v==null?'–':v)}</b><span>${k}</span></div>`).join('')}</div>`;
-    h+=`<div class="xs mut">Ability levels: B${c.ro.ab.basic} S${c.ro.ab.special} U${c.ro.ab.ultimate} P${c.ro.ab.passive}</div>`;
+    const SB=([k,v])=>`<div><b>${esc(v==null?'–':v)}</b><span>${k}</span></div>`;
+    h+=`<div class="stats">${[['Power',fmt(c.ro.pow)],['Speed',st.speed],['Gear',c.ro.gear],['Stars',(c.ro.rs||0)+'★'+(c.ro.dia?'+'+c.ro.dia+'◆':'')]].map(SB).join('')}</div>
+    <details class="dmore" id="dStats"${S.dStatsOpen?' open':''}><summary class="xs">All stats · ability levels</summary><div class="stats">${[['Health',fmt(st.health)],['Damage',fmt(st.damage)],['Armor',fmt(st.armor)],['Focus',fmt(st.focus)],['Resist',fmt(st.resist)],['Crit',st.critChance!=null?st.critChance+'%':'–'],['Level',c.ro.lvl],['ISO',c.ro.iso||'–']].map(SB).join('')}</div><div class="xs mut">Ability levels: B${c.ro.ab.basic} S${c.ro.ab.special} U${c.ro.ab.ultimate} P${c.ro.ab.passive}</div></details>`;
   }else h+='<div class="mut sm" style="margin:8px 0">Not in your roster.</div>';
   {const r=L.roles(c,S.lens),m=L.metrics(c,S.lens);
    const raw=L.roleRaw(c,S.lens);
@@ -716,7 +786,7 @@ function renderDetail(){
   });
   h+=`<details class="grp" id="partnersBox"><summary>Best partners<span class="mut sm">from ability text</span></summary><div class="in" id="partnersIn"><div class="mut sm">Open to compute…</div></div></details>`;
   h+=`<details class="grp"><summary>Full ability text<span class="mut sm">official</span></summary><div class="in">${L.abilities(c.id,S.lens,{empowered:true}).map(({a,text})=>`<p class="sm"><b>${esc(a.s)} · ${esc(a.n)}</b><br>${esc(text||'Locked').replace(/\n/g,'<br>')}</p>`).join('')}</div></details>`;
-  $('#dBody').innerHTML=h;
+  $('#dBody').innerHTML=h;{const ds=$('#dStats');if(ds)ds.ontoggle=()=>{S.dStatsOpen=ds.open}}
   if(S.focus&&S.focus.scroll){S.focus.scroll=false;const fs=$('#focusStep');if(fs)requestAnimationFrame(()=>fs.scrollIntoView({block:'center'}))}
   $('#showOff').onchange=e=>{S.showOff=e.target.checked;save();renderDetail()};
   $$('#dBody [data-ul]').forEach(a=>a.onclick=()=>openDetail(a.dataset.ul));
@@ -749,7 +819,7 @@ function renderCompare(a,b){
 // ---------------------------------------------------------------- PLAN
 // ---------------------------------------------------------------- v35 my attack teams -> targets (counter lists read backwards)
 function planTabShow(){const t=S.planTab||'set';$$('#planTabs button').forEach(x=>x.classList.toggle('on',x.dataset.p===t));
-  $('#planList').style.display=t==='set'?'':'none';$('#boardBox').style.display=t==='board'?'':'none';$('#atkBox').style.display=t==='atk'?'':'none';$('#planHead').style.display=t==='atk'?'none':'';
+  $('#planList').style.display=t==='set'?'':'none';$('#boardBox').style.display=t==='board'?'':'none';$('#atkBox').style.display=t==='atk'?'':'none';$('#planHead').style.display=t==='set'?'':'none';
   if(t==='atk')renderAtk()}
 const aCls=r=>r>=3?'g3':r>=1?'ok':r===0?'warn':'bad';
 const aPill=r=>`<span class="pill ${aCls(r)}" title="${esc(L.R_TXT[r])}">${L.R_SYM[r]}</span>`;
@@ -881,6 +951,8 @@ function wireAtk(B){
   B.querySelectorAll('[data-afil]').forEach(b=>b.onclick=()=>{S.atkOnly=+b.dataset.afil;S.atkView='tgt';renderAtk();window.scrollTo(0,0)});
   const ox=$('#atkOnlyX');if(ox)ox.onclick=()=>{S.atkOnly=null;renderAtk()};
   B.querySelectorAll('[data-amore]').forEach(b=>b.onclick=()=>{const d=+b.dataset.amore,o=S.atkOpen;o.has(d)?o.delete(d):o.add(d);renderAtk()});
+  {const qa=$('#atkQ');if(qa){const C=L.counters();attachSuggest(qa,q=>{const seen=new Set(),it=[];(C?C.defs:[]).forEach(d=>{const b=L.defBase(C.defs.indexOf(d));[[b&&b.name,'Base teams'],[d.name,'Listed defenses']].forEach(([n,g])=>{if(n&&!seen.has(g+n)){seen.add(g+n);it.push({g,lab:n,key:n})}})});
+      return [...L.suggestRank(q,it.filter(x=>x.g==='Base teams'),4),...L.suggestRank(q,it.filter(x=>x.g==='Listed defenses'),6)]},it=>{S.atkQ=it.key;renderAtk()})}}
   const qi=$('#atkQ');if(qi)qi.oninput=()=>{S.atkQ=qi.value;clearTimeout(S.atkT);S.atkT=setTimeout(()=>{const pos=qi.selectionStart;renderAtk();const n=$('#atkQ');if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}}},250)};
   B.querySelectorAll('[data-asrc]').forEach(b=>b.onclick=()=>{const src=srcState(),id=b.dataset.asrc;src[id]=!L.srcIsOn(id,src);store.set('csrc',src);renderAtk()});
   const so=$('#atkSort');if(so)so.onchange=()=>{S.atkSort=so.value;store.set('atkSort',S.atkSort);renderAtk()};
@@ -926,11 +998,17 @@ function renderPlan(){
   const ctl=`<div class="row psctl" style="gap:6px;margin:2px 0 6px;flex-wrap:wrap"><span class="xs mut">Show</span><div class="seg" id="psSeg"><button data-g="1" class="${S.psGroup?'on':''}">By base team</button><button data-g="0" class="${S.psGroup?'':'on'}">Plan order</button></div></div>`+
     (VG.length>1?`<div class="chips pschips" style="margin-bottom:6px"><button class="chip ${S.psBase?'':'inc'}" data-psb="">All ${S.plan.length}</button>${VG.map(g=>`<button class="chip ${S.psBase===g.base?'inc':''}" data-psb="${esc(g.base)}">${esc(g.name)} ${g.idx.length}</button>`).join('')}</div>`:'');
   const card=i=>{const t=S.plan[i];const sc=ps.teams[i];const hr=L.holdRecord(RS.list,t);const cf=L.counterFlag(t,srcState());const tb=L.threatSheet(t,srcState(),S.lens,{brief:true});
-    return `<div class="pteam" ${S.editIdx===i?'style="border-color:var(--acc)"':''}><div class="row"><b class="grow">Team ${i+1}${sc?` <span class="pill ok">${sc.score}</span>`:''}${hr?` <button class="pill tap ${rateCls(hr.rate)}" data-hold="${i}" title="Logged war defenses with this exact lineup — tap for the entries">held ${hr.good}/${hr.n}</button>`:''}${ofPill(L.holdRate(t),'hold')}${cf&&cf.hard?` <span class="pill bad" title="Community lists: ${esc(cf.name)} — ${cf.hard} attack teams win even ~20% under its power (of ${cf.total} listed)">${cf.hard}× ▲▲▲</span>`:''}${sc&&sc.conflicts?` <span class="pill bad">${sc.conflicts} conflicts</span>`:''}${sc&&sc.s.dormant?` <span class="pill warn">${sc.s.dormant} dormant</span>`:''}</b>
-      <button class="btn sm" data-edit="${i}">Edit</button><button class="btn sm" data-fill="${i}" ${t.every(Boolean)?'disabled':''}>Auto-fill</button><button class="x" data-del="${i}">×</button></div>
+    // v43 simpler card: name, score, hold, members, base + vs meta visible; kit numbers, threat sheet and season under "More"
+    const sea=seaRow(t,i),warn=[sc&&sc.conflicts?`${sc.conflicts} conflict${sc.conflicts>1?'s':''}`:'',sc&&sc.s.dormant?`${sc.s.dormant} lines off`:''].filter(Boolean);
+    const moreBits=[sc?'kit numbers':'',tb&&tb.total?'threat sheet':'',sea?'season':''].filter(Boolean);
+    return `<div class="pteam" ${S.editIdx===i?'style="border-color:var(--acc)"':''}><div class="row"><b class="grow">Team ${i+1}${sc?` <span class="pill ok" title="Team score — tap ⓘ above for how it works">${sc.score}</span>`:''}${hr?` <button class="pill tap ${rateCls(hr.rate)}" data-hold="${i}" title="Logged war defenses with this exact lineup — tap for the entries">held ${hr.good}/${hr.n}</button>`:''}${ofPill(L.holdRate(t),'hold')}${cf&&cf.hard?` <span class="pill bad" title="Community lists: ${esc(cf.name)} — ${cf.hard} attack teams win even ~20% under its power (of ${cf.total} listed)">${cf.hard}× ▲▲▲</span>`:''}</b>
+      <button class="btn sm" data-edit="${i}">Edit</button><details class="menu"><summary class="btn sm" aria-label="Team ${i+1} options">⋯</summary><div class="menuBody"><button class="mi" data-fill="${i}" ${t.every(Boolean)?'disabled':''}>Auto-fill empty slots</button><button class="mi bad" data-del="${i}">Remove team ${i+1}</button></div></details></div>
       <div class="mem">${t.map(id=>id?`<span class="${dupSet.has(id)?'dup':''}" data-d="${id}">${esc(L.name(id))}</span>`:'<span class="mut">empty</span>').join('')}</div>
-      ${sc?`<div class="xs mut">${BT[i]?`<span class="btl">${esc(BT[i].label)}</span> · `:''}${sc.s.active} active lines · ${sc.links} links · ${sc.covered}/${sc.capTotal} roles · cohesion ${sc.cohesion}${tb&&!tb.total?' · not on the community lists':''}</div>`:''}
-      ${tb&&tb.total?`<details class="tsh" data-ts="${i}"${tsOpen.has(i)?' open':''}><summary class="xs">Threat sheet · ${tb.total} listed counter${tb.total>1?'s':''}${tb.hard?` · ${tb.hard} at ▲▲▲`:''}${tb.full?'':' · closest listing'}</summary><div class="tsin sm"></div></details>`:''}${pmRow(t,i)}${seaRow(t,i)}</div>`};
+      ${BT[i]||warn.length?`<div class="xs mut">${BT[i]?`<span class="btl">${esc(BT[i].label)}</span>`:''}${warn.length?`${BT[i]?' · ':''}<span style="color:var(--warn)">${warn.join(' · ')}</span>`:''}</div>`:''}
+      ${pmRow(t,i)}
+      ${moreBits.length?`<details class="pdet" data-pd="${i}"${(S.pdOpen||new Set()).has(i)?' open':''}><summary class="xs">More: ${moreBits.join(' · ')}</summary>
+      ${sc?`<div class="xs mut" style="margin-top:4px">${sc.s.active} active lines · ${sc.links} links · ${sc.covered}/${sc.capTotal} roles · cohesion ${sc.cohesion}${tb&&!tb.total?' · not on the community lists':''}</div>`:''}
+      ${tb&&tb.total?`<details class="tsh" data-ts="${i}"${tsOpen.has(i)?' open':''}><summary class="xs">Threat sheet · ${tb.total} listed counter${tb.total>1?'s':''}${tb.hard?` · ${tb.hard} at ▲▲▲`:''}${tb.full?'':' · closest listing'}</summary><div class="tsin sm"></div></details>`:''}${sea}</details>`:''}</div>`};
   const vis=S.psBase?VG.filter(g=>g.base===S.psBase):VG;
   P.innerHTML=pmAll+ctl+(S.psGroup?vis.map(g=>`<div class="tsec">${esc(g.name)} · ${g.idx.length} team${g.idx.length>1?'s':''}${g.one?' (one each, A–Z by base)':''}</div>`+g.idx.map(card).join('')).join(''):S.plan.map((t,i)=>i).filter(i=>!S.psBase||vis[0].idx.includes(i)).map(card).join(''));
   $$('#psSeg button').forEach(b=>b.onclick=()=>{S.psGroup=b.dataset.g==='1';store.set('psGroup',S.psGroup);renderPlan()});
@@ -944,8 +1022,9 @@ function renderPlan(){
   if(pmWait)schedulePlanMeta();
   P.querySelectorAll('details.tsh').forEach(d=>{const i=+d.dataset.ts;if(d.open)fillThreat(d,i);d.addEventListener('toggle',()=>{if(d.open){tsOpen.add(i);fillThreat(d,i)}else tsOpen.delete(i)})});
   P.querySelectorAll('[data-hold]').forEach(b=>b.onclick=()=>showLineup(S.plan[+b.dataset.hold],'mine','def'));
+  {const po=S.pdOpen||(S.pdOpen=new Set());P.querySelectorAll('details.pdet').forEach(d=>d.addEventListener('toggle',()=>{const i=+d.dataset.pd;d.open?po.add(i):po.delete(i)}))}
   P.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{const i=+b.dataset.edit;S.editIdx=i;S.team=S.plan[i].slice();save();location.hash='#team'});
-  P.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const i=+b.dataset.del;S.plan.splice(i,1);if(S.editIdx===i)S.editIdx=null;else if(S.editIdx>i)S.editIdx--;save();renderPlan()});
+  P.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const i=+b.dataset.del;if(!b.dataset.arm&&S.plan[i].some(Boolean)){b.dataset.arm=1;b.textContent='Tap again to remove team '+(i+1);return}S.plan.splice(i,1);if(S.editIdx===i)S.editIdx=null;else if(S.editIdx>i)S.editIdx--;save();renderPlan()});
   P.querySelectorAll('[data-d]').forEach(e=>e.onclick=()=>openDetail(e.dataset.d));
   P.querySelectorAll('[data-fill]').forEach(b=>b.onclick=()=>{const i=+b.dataset.fill;b.textContent='Filling…';b.disabled=true;
     setTimeout(()=>{const ex=[];S.plan.forEach((t,j)=>{if(j!==i)t.forEach(x=>x&&ex.push(x))});S.plan[i]=fillTeam(S.plan[i],ex);if(S.editIdx===i)S.team=S.plan[i].slice();save();renderPlan();toast('Team '+(i+1)+' filled')},30)});
@@ -1412,8 +1491,10 @@ function renderInfo(){
   <p class="sm"><b>Results.</b> Log each war defense that held or fell and each attack you made. On this private page entries save to the page's own store (only you can write them); on the public site they stay in that browser. Use Export / Import to move them.</p>
   ${L.counters()?`<p class="sm"><b>Community counters.</b> Matchup and Plan use war counter lists from ${L.counters().meta.sources.map(x=>`<a href="${esc(x.url)}" style="color:var(--acc)">${esc(x.name)}</a> (read ${esc(x.fetched)})`).join(', ')} — team names and punch ratings only; credit to their authors. ${L.counters().defs.length} defenses, ${L.counters().pairs.length} counters.</p>`:''}
   ${L.warMeta()?`<p class="sm"><b>Official war stats.</b> Hold % / win % come from Scopely's own War meta (marvelstrikeforce.com → War: top 1,000 defense and offense lineups, read ${esc(L.warMeta().fetched)}). "≈" = pooled over lineups sharing 4 of 5 characters.</p>`:''}
-  <p class="sm"><b>Version</b> v42 · <a href="https://msf-defense-lab.netlify.app" style="color:var(--acc)">msf-defense-lab.netlify.app</a></p>
+  <p><button class="btn sm" id="infoHelp">How the scores work</button></p>
+  <p class="sm"><b>Version</b> v43 · <a href="https://msf-defense-lab.netlify.app" style="color:var(--acc)">msf-defense-lab.netlify.app</a></p>
   <details class="grp"><summary>What's new</summary><div class="in sm">
+  <p><b>v43</b> Simpler screens, part 1: search suggests as you type (characters, teams, roles, ability functions — tap one instead of typing it all; filters search narrows by word starts in any order and shows Best matches first) · Filters: percentages listed separately but grouped under their function (+ Max Health: +10% · +20% · +50%…), tap one to filter by it · Team: plain score pill, rows show “working / off”, one ⋯ menu per member; only line-status chips that have lines · Character page: four key stats up top, the rest under “All stats” · Browse: match / owned / plan / layout options folded into View ▾ · Plan: Defense set / Leaderboard / Attack teams tabs on top, rarely used actions in More ▾ (Clear now asks twice); team cards show score, hold, members, base team and vs meta up front with kit numbers, threat sheet and season under “More”, Edit + ⋯ (Auto-fill, Remove — asks twice) · Team: score opens “How the scores work” with this team's own breakdown; member rows show plain “working / off” counts and one ⋯ menu · Attack teams: enemy-defense search suggests base teams and listed defenses</p>
   <p><b>v42</b> Plan: each team gets a Season line — the best and worst war rooms for it against the 10 most-listed meta attacks (Security, Hangar … ; "avoid" where meta attackers strip or flip what the room gives you, open it for all 9 rooms with on / countered counts and which rooms only your kit switches on) plus Savage Showdown defense rules that fire for it (Iron Raider / Eternal +20%, West Coast Avengers) · Cargo Bay now counts attackers who strip or flip the Offense Up it needs · Copy threats adds the season line</p>
   <p><b>v41</b> Assign: tap 📌 on an alternative to pin that team on a target (the planner re-solves everything else around it; Unpin to hand it back — a pin that can't go, e.g. a used team, says why) · each assigned team shows its official win % · pick the room each enemy defense sits in for a season read from your side (▲ for you / ▼ against, plus totals for season rules and War Tech); tapping the assignment opens Matchup with that room set · Copy plan notes pins and rooms</p>
   <p><b>v40</b> My attack teams → Assign: add the defenses the enemy fielded (optional power, e.g. 4.2m) and get one free attack team per target, best listed rating first — a character attacks once per war, so teams sharing a member never both get a target; teams marked used (and their characters) and, by default, teams with defenders are left out; "short" when the power you typed is above the team's reach; alternatives, spare teams, Copy plan for Discord, Mark assigned used; tap an assignment to open Matchup with your team vs that lineup</p>
@@ -1457,6 +1538,7 @@ function renderInfo(){
   <p><b>v2</b> Pair drill-down · role → filter · next-pick reasons</p>
   <p><b>v1</b> Core app</p></div></details>
   <p class="xs mut">Not in the data: war room bonuses, ISO-8 class effects. About 1 in 10 parsed lines has a weaker target or condition label; the original text is always shown.</p>`;
+  const ih=$('#infoHelp');if(ih)ih.onclick=()=>openHelp(S.team);
 }
 })();
 </script>
