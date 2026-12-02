@@ -705,6 +705,183 @@
     const f = L.verdictFeatures(m), parts = L.verdictParts(f); const risk = Math.round(parts.reduce((t, p) => t + p.v, 0) * 10) / 10;
     return { risk, label: L.verdictLabel(risk), why, f, parts };
   };
+  // ------------------------------------------------------------------ v38 season read (room rules + War Tech defense mods)
+  // Current Alliance War season rules (official, MSF_REFERENCE §2) applied to one defense vs one attacker. It does NOT
+  // change the calibrated verdict (fitted without season effects); it lists what the season adds for/against the defense.
+  L.SEASON = { name: 'Savage Showdown', ch: 'Chapter 3', from: '2026-11-08' };
+  L.SEASON_ROOMS = [
+    ['', 'Any room'], ['cargo', 'Cargo Bay'], ['hangar', 'Hangar'], ['security', 'Security'], ['bridge', 'Bridge'], ['engineering', 'Engineering'],
+    ['reactor', 'Reactor'], ['armory', 'Armory'], ['medbay', 'Medbay'], ['barracks', 'Barracks']];
+  L.SEASON_TECH = [['mt', 'Momentum Theft', 'T4'], ['fs', 'Final Surge', 'T6'], ['og', 'Opening Gambit', 'T7']];
+  L.seasonRead = function (def, att, lens, opts) {
+    opts = Object.assign({ rules: true, room: '', mt: true, fs: true, og: true }, opts || {});
+    const dIds = [...new Set((def || []).filter(id => id && D.byId[id]))], aIds = [...new Set((att || []).filter(id => id && D.byId[id]))];
+    const items = []; if (!dIds.length || !aIds.length) return { items, lean: 0, good: 0, bad: 0 };
+    // v42: opts._acts = {dActs, aActs} from an earlier call on the same pairing (L.roomFit reads 9 rooms per pairing)
+    const PA = opts._acts || { dActs: L.liveActions(L.teamLines(def, lens, att)), aActs: L.liveActions(L.teamLines(att, 'max', def, 'off')) };
+    const { dActs, aActs } = PA;
+    const SP = ['spawn', 'spawn_last', 'match_start'];
+    const onSpawn = A => ((A.l.s && A.l.s.tr) || []).some(t => SP.includes(t));
+    const who = (acts, fn) => [...new Set(acts.filter(A => { try { return fn(A.x, A); } catch (e) { return false; } }).map(A => A.id))];
+    const eff = (x, effs) => (x.e || []).some(e => effs.includes(e));
+    const toE = A => A.sides.has('enemy'), toUs = A => A.sides.has('self') || A.sides.has('ally');
+    const giveBuff = (acts, effs) => who(acts, (x, A) => (x.v === 'gain' || (x.v === 'apply' && toUs(A))) && eff(x, effs));
+    const capWho = (acts, cap) => { const f = (L.CAPS.find(c => c[0] === cap) || [])[1]; return f ? who(acts, f) : []; };
+    const names = ids => ids.map(L.name).join(', ');
+    const vb = (ids, pl) => ids.length === 1 ? pl.replace(/^(\w+)/, w => w === 'can' ? w : w + 's') : pl;  // 'Toad strips' / 'Blob, Toad strip'
+    const trWho = (ids, t) => ids.filter(id => L.hasTrait(id, t));
+    const add = (grp, name, tone, text, ids) => items.push({ grp, name, tone, text, who: ids || [] });
+    const aStrip = capWho(aActs, 'Strip enemy buffs'), aFlip = capWho(aActs, 'Flip enemy buffs');
+    const aCleanseSpawn = who(aActs.filter(onSpawn), (x, A) => (x.v === 'clear' && toUs(A) && eff(x, ['*negative', ...Object.keys(D.effects).filter(e => D.effects[e] === 'debuff')])) || ((x.v === 'gain' || x.v === 'apply') && eff(x, ['Immunity'])));
+    const aFlipOwn = capWho(aActs, 'Flip own negatives');
+    if (opts.rules) {
+      const buffed = dIds.filter(id => L.hasTrait(id, 'IronRaider') || L.hasTrait(id, 'Eternal'));
+      if (buffed.length) add('rule', 'Global defense', 1, `+20% primary stats for defending Iron Raider / Eternal: ${names(buffed)}`, buffed);
+      const dW = trWho(dIds, 'WestCoastAvenger'), aW = trWho(aIds, 'WestCoastAvenger');
+      if (dW.length) add('rule', 'West Coast Avengers', 1, `${names(dW)} ${vb(dW, 'flip')} Offense Down to Offense Up on their turn`, dW);
+      if (aW.length) {
+        const od = who(dActs, (x, A) => x.v === 'apply' && toE(A) && eff(x, ['Offense Down', 'Minor Offense Down']));
+        add('rule', 'West Coast Avengers', -1, `${aW.length > 1 ? 'Attackers ' : 'Attacker '}${names(aW)} ${vb(aW, 'flip')} Offense Down to Offense Up on their turn${od.length ? ` — Offense Down from ${names(od)} turns into a buff on them` : ''}`, aW);
+      }
+      if (aIds.includes('SabretoothBreaker')) {
+        const men = aIds.filter(id => id !== 'SabretoothBreaker' && L.hasTrait(id, 'Menace'));
+        if (men.length >= 3) {
+          add('rule', 'Sabretooth (Breaker) + Menace', -1, 'Menace attackers gain Revive Once', ['SabretoothBreaker', ...men]);
+          if (dIds.includes('BlueMarvel')) add('rule', 'Sabretooth (Breaker) + Menace', -1, 'Blue Marvel gains 2 Exhausted when he uses his Ultimate (then can\'t reduce negatives or deal Max-Health damage)', ['BlueMarvel']);
+          if (dIds.includes('Xavier')) add('rule', 'Sabretooth (Breaker) + Menace', -1, 'Professor Xavier gains 2 Exhausted on his Special and can\'t Mind Control', ['Xavier']);
+        } else add('rule', 'Sabretooth (Breaker) + Menace', 0, `Off: needs 3 Menace allies with him (has ${men.length})`, ['SabretoothBreaker']);
+      }
+    }
+    const room = opts.room;
+    if (room === 'cargo') {
+      const ou = giveBuff(dActs, ['Offense Up', 'Minor Offense Up']);
+      add('room', 'Cargo Bay', ou.length ? 1 : 0, ou.length ? `+10% Barrier each turn while they have Offense Up: ${names(ou)}` : 'No defender gains Offense Up — no effect (Barracks or Offense Up kits switch it on)', ou);
+      const cs = [...new Set([...aStrip, ...aFlip])];  // v42: the Barrier stops once Offense Up is stripped or flipped
+      if (ou.length && cs.length) add('room', 'Cargo Bay', -1, `${names(cs)} can strip or flip the Offense Up that powers it`, cs);
+    } else if (room === 'hangar') {
+      const br = who(dActs, (x, A) => x.v === 'barrier' && toUs(A));
+      add('room', 'Hangar', br.length ? 1 : 0, br.length ? `+15% Max Barrier — more room for Barrier from ${names(br)}` : '+15% Max Barrier — no Barrier in this defense, little effect', br);
+    } else if (room === 'security') {
+      add('room', 'Security', 1, 'Attackers spawn with Defense Down (+50% damage taken, −50% Resistance)', []);
+      if (aCleanseSpawn.length) add('room', 'Security', -1, `Cleared or blocked on spawn by ${names(aCleanseSpawn)}`, aCleanseSpawn);
+    } else if (room === 'bridge') {
+      add('room', 'Bridge', 1, 'Defenders spawn with 10 random positive effects', []);
+      if (aFlip.length) add('room', 'Bridge', -1, `${names(aFlip)} ${vb(aFlip, 'flip buffs')} — 10 buffs become 10 debuffs`, aFlip);
+      if (aStrip.length) add('room', 'Bridge', -1, `${names(aStrip)} ${vb(aStrip, 'strip the buffs')}`, aStrip);
+    } else if (room === 'engineering') {
+      add('room', 'Engineering', 1, 'Defenders spawn with Defense Up', []);
+      if (aFlip.length) add('room', 'Engineering', -1, `${names(aFlip)} ${vb(aFlip, 'flip Defense Up into Defense Down')}`, aFlip);
+      if (aStrip.length) add('room', 'Engineering', -1, `${names(aStrip)} ${vb(aStrip, 'strip Defense Up')}`, aStrip);
+    } else if (room === 'reactor') {
+      add('room', 'Reactor', 1, 'Attackers spawn with Bleed', []);
+      if (aFlipOwn.length) add('room', 'Reactor', -1, `${names(aFlipOwn)} ${vb(aFlipOwn, 'flip own negatives')} — Bleed becomes Regeneration`, aFlipOwn);
+      if (aCleanseSpawn.length) add('room', 'Reactor', -1, `Cleared or blocked on spawn by ${names(aCleanseSpawn)}`, aCleanseSpawn);
+    } else if (room === 'armory') {
+      const dd = who(dActs, (x, A) => x.v === 'apply' && toE(A) && eff(x, ['Defense Down', 'Minor Defense Down']));
+      add('room', 'Armory', dd.length ? 1 : 0, dd.length ? `Attackers with Defense Down flip all their own effects (buffs → debuffs): Defense Down from ${names(dd)} sets it off` : 'No defender applies Defense Down — little effect (pair with Security)', dd);
+      const imm = who(aActs, (x, A) => (x.v === 'gain' || x.v === 'apply') && toUs(A) && eff(x, ['Immunity']));
+      if (dd.length && imm.length) add('room', 'Armory', -1, `Immunity from ${names(imm)} can keep Defense Down off`, imm);
+    } else if (room === 'medbay') {
+      add('room', 'Medbay', 1, 'Defenders gain Regeneration on each successful hit', []);
+      const hb = capWho(aActs, 'Heal Block');
+      if (hb.length) add('room', 'Medbay', -1, `Heal Block from ${names(hb)} shuts the healing off`, hb);
+      if (aFlip.length) add('room', 'Medbay', -1, `${names(aFlip)} ${vb(aFlip, 'flip Regeneration into Bleed')}`, aFlip);
+    } else if (room === 'barracks') {
+      const dF = capWho(dActs, 'Flip enemy buffs');
+      add('room', 'Barracks', 0, 'Everyone spawns with Offense Up (both sides)', []);
+      if (aFlip.length) add('room', 'Barracks', -1, `${names(aFlip)} ${vb(aFlip, 'flip your Offense Up into Offense Down')}`, aFlip);
+      if (dF.length) add('room', 'Barracks', 1, `${names(dF)} ${vb(dF, 'flip their Offense Up into Offense Down')}`, dF);
+    }
+    if (opts.mt) {
+      const fills = []; aActs.filter(onSpawn).forEach(A => { if (A.x.v === 'speedbar_fill' && toUs(A)) fills.push([A.id, A.x.pct || 0]); });
+      const fm = {}; fills.forEach(([id, p]) => { fm[id] = (fm[id] || 0) + p; });
+      const fl = Object.entries(fm).sort((a, b) => b[1] - a[1]);
+      add('tech', 'Momentum Theft', 1, `On spawn: drains the attackers' Speed Bar and fills yours${fl.length ? ` — undercuts opening fills: ${fl.map(([id, p]) => `${L.name(id)}${p ? ' +' + p + '%' : ''}`).join(', ')}` : ''}`, fl.map(x => x[0]));
+      const noRed = who(aActs, (x, A) => x.v === 'deny' && toUs(A) && (x.what || []).includes('speedbar_reduce'));
+      if (noRed.length) add('tech', 'Momentum Theft', -1, `${names(noRed)} ${vb(noRed, 'stop Speed Bar reduction on their team')} — the drain can fail`, noRed);
+      const noFill = who(aActs, (x, A) => x.v === 'deny' && toE(A) && (x.what || []).includes('speedbar_fill'));
+      if (noFill.length) add('tech', 'Momentum Theft', -1, `${names(noFill)} ${vb(noFill, 'stop enemy Speed Bar fill')} — your half of it can fail`, noFill);
+    }
+    if (opts.fs) {
+      add('tech', 'Final Surge', 1, 'Defenders spawn with Speed Up (after other on-spawn effects)', []);
+      const deny = who(aActs, (x, A) => x.v === 'deny' && toE(A) && eff(x, ['Speed Up', '*positive']));
+      const dis = who(aActs.filter(onSpawn), (x, A) => x.v === 'apply' && toE(A) && eff(x, ['Disrupted']));
+      const blk = [...new Set([...deny, ...dis])];
+      if (blk.length) add('tech', 'Final Surge', -1, `${names(blk)} ${vb(blk, 'keep new buffs off your team')} — Speed Up may not land`, blk);
+      if (aFlip.length) add('tech', 'Final Surge', -1, `${names(aFlip)} can flip Speed Up into Slow`, aFlip);
+    }
+    if (opts.og) {
+      const sp = aIds.map(id => ({ id, s: L.stat(D.byId[id], 'speed') })).filter(x => x.s != null).sort((a, b) => b.s - a.s);
+      const unk = aIds.filter(id => L.stat(D.byId[id], 'speed') == null);
+      if (sp.length) {
+        const [f, nx] = sp; const close = nx && f.s - nx.s <= Math.max(3, f.s * 0.03);
+        add('tech', 'Opening Gambit', 1, `Fastest attacker takes 90% Max Health as permanent damage: ${L.name(f.id)} (⚡${f.s})${close ? ` — close to ${L.name(nx.id)} (⚡${nx.s}), their speed gear decides` : ''}${unk.length ? ` · no speed for ${names(unk)}` : ''}`, [f.id]);
+      } else add('tech', 'Opening Gambit', 1, 'Fastest attacker takes 90% Max Health as permanent damage (no speeds known for this lineup)', []);
+    }
+    const good = items.filter(x => x.tone > 0).length, bad = items.filter(x => x.tone < 0).length;
+    const out = { items, good, bad, lean: good - bad, opts };
+    Object.defineProperty(out, '_acts', { value: PA, enumerable: false }); return out;
+  };
+
+  // v41 season read from the ATTACKER's side (Assign): the enemy defense is read at max kits; tone flips (for you = against
+  // their defense). -> {room: [{tone, text}] (room items only, your view), forYou, against, lean, n} | null without both sides.
+  L.attackSeason = (def, att, opts) => {
+    const r = L.seasonRead(def, att, 'max', opts); if (!r.items.length) return null;
+    const mine = r.items.map(x => Object.assign({}, x, { tone: -x.tone }));
+    const forYou = mine.filter(x => x.tone > 0).length, against = mine.filter(x => x.tone < 0).length;
+    return { room: mine.filter(x => x.grp === 'room'), forYou, against, lean: forYou - against, n: mine.length };
+  };
+  // v42 season notes for a defense on its own (no attacker needed): Savage Showdown defense rules that fire for its members
+  // -> [{k: 'buff'|'wca', text, who}] (empty when nothing applies)
+  L.seasonDef = def => {
+    const ids = [...new Set((def || []).filter(id => id && D.byId[id]))], out = [];
+    const buffed = ids.filter(id => L.hasTrait(id, 'IronRaider') || L.hasTrait(id, 'Eternal'));
+    if (buffed.length) out.push({ k: 'buff', text: `+20% stats ×${buffed.length} (Iron Raider / Eternal)`, who: buffed });
+    const w = ids.filter(id => L.hasTrait(id, 'WestCoastAvenger'));
+    if (w.length) out.push({ k: 'wca', text: `WCA flip Offense Down ×${w.length}`, who: w });
+    return out;
+  };
+  // v42 room fit: every season room for this defense vs a set of attacks (normally the 10 meta attacks). Room items only —
+  // rules and War Tech are the same in every room. net(room, attack) = sum of room item tones (+ helps the defense, − an
+  // attacker counters it). kit = the room only does something because THIS defense's kit switches it on (Cargo Bay:
+  // Offense Up, Hangar: Barrier, Armory: Defense Down, Barracks: a defender flips buffs).
+  // -> null without members or attacks, else {n, rooms: [{key, name, avg, on, cut, kit}] best first, best: [up to 3 tied
+  //    rooms with avg > 0], worst: [up to 3 tied lowest rooms, empty when all equal], kit: [names of kit rooms that still help on average]}
+  L.ROOM_KIT = { cargo: 1, hangar: 1, armory: 1, barracks: 1 };
+  L.roomFit = (def, lens, atts) => {
+    const dIds = [...new Set((def || []).filter(id => id && D.byId[id]))];
+    atts = (atts || []).map(x => Array.isArray(x) ? x : x && x.lineup).filter(a => a && a.some(id => id && D.byId[id]));
+    if (!dIds.length || !atts.length) return null;
+    const R = L.SEASON_ROOMS.filter(r => r[0]);
+    const acc = R.map(([key, name]) => ({ key, name, sum: 0, on: 0, cut: 0, kit: false }));
+    const base = { rules: false, mt: false, fs: false, og: false };
+    atts.forEach(a => {
+      let acts = null;
+      R.forEach(([key], j) => {
+        const r = L.seasonRead(def, a, lens, Object.assign({}, base, { room: key, _acts: acts })); acts = r._acts || acts;
+        // clamp: a room is at best on (+1) and at worst turned against you (−1, e.g. Bridge buffs flipped); strip + flip don't stack
+        const o = acc[j]; o.sum += Math.max(-1, Math.min(1, r.items.reduce((t, i) => t + i.tone, 0)));
+        if (r.items.some(i => i.tone > 0)) o.on++;
+        if (r.items.some(i => i.tone < 0)) o.cut++;
+        if (L.ROOM_KIT[key] && r.items.some(i => i.tone > 0 && i.who.some(id => dIds.includes(id)))) o.kit = true;
+      });
+    });
+    const n = atts.length;
+    const rooms = acc.map(o => ({ key: o.key, name: o.name, avg: Math.round(10 * o.sum / n) / 10, on: o.on, cut: o.cut, kit: o.kit }))
+      .sort((a, b) => b.avg - a.avg || a.cut - b.cut || (b.kit - a.kit) || a.name.localeCompare(b.name));
+    const top = rooms[0].avg, low = rooms[rooms.length - 1].avg;
+    return { n, rooms, best: top > 0 ? rooms.filter(r => r.avg === top).slice(0, 3) : [], worst: low < top ? rooms.filter(r => r.avg === low).slice(-3) : [], kit: rooms.filter(r => r.kit && r.avg > 0).map(r => r.name) };
+  };
+  // plain one-liner (card summary + Copy threats): "best Security +0.8 · worst Bridge −0.4 (countered 7/10) · kit: Cargo Bay"
+  L.roomLine = rf => {
+    if (!rf) return '';
+    const sg = v => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v);
+    const p = [];
+    p.push(rf.best.length ? `best ${rf.best.map(r => r.name).join(' / ')} ${sg(rf.best[0].avg)}` : 'no room helps vs meta');
+    if (rf.worst.length) { const w = rf.worst, c = Math.max(...w.map(r => r.cut)); p.push(`worst ${w.map(r => r.name).join(' / ')} ${sg(w[0].avg)}${c ? ` (countered ${c}/${rf.n})` : ''}`); }
+    if (rf.kit.length) p.push(`kit: ${rf.kit.join(', ')}`);
+    return p.join(' · ');
+  };
   // best community rating for exactly this attacker vs a fully matched listing of this defense (null if not listed)
   L.listedRating = (def, att, src) => {
     if (!C || !(def || []).some(Boolean) || !(att || []).some(Boolean)) return null;
@@ -1522,6 +1699,17 @@
   //   targets:[{di, def, sec, best, hits:[{i, r, rs, split, nsrc, as, reach}]}] best first, uncovered:[{di, def, sec, n}]}
   // A team counts for a target only when it fully matches a listed attack entry for that defense (sources on).
   // reach = the strongest defense power that rating beats with this team's roster power (power / L.PUNCH[r]).
+  // v39 defense set grouped by base team: [{base, name, idx:[plan indices]}]; teams with < 2 members -> 'Incomplete',
+  // no shared trait -> 'Mixed'. Order: most teams first, then name; Mixed, then Incomplete last. idx keeps plan order.
+  L.planGroups = plan => {
+    const g = new Map();
+    (plan || []).forEach((t, i) => {
+      const f = (t || []).filter(Boolean).length; const b = f < 2 ? { base: '_part', name: 'Incomplete' } : L.baseTeam(t);
+      if (!g.has(b.base)) g.set(b.base, { base: b.base, name: b.name, idx: [] }); g.get(b.base).idx.push(i);
+    });
+    const rank = x => x.base === '_part' ? 2 : x.base === '_mixed' ? 1 : 0;
+    return [...g.values()].sort((a, b) => rank(a) - rank(b) || b.idx.length - a.idx.length || a.name.localeCompare(b.name));
+  };
   L.attackBoard = (teams, src, defenders) => {
     const out = { teams: [], targets: [], uncovered: [] }; if (!C) return out;
     const dset = new Set((defenders || []).filter(Boolean));
@@ -1568,6 +1756,69 @@
     const teamsLeft = board.teams.filter(t => t.team.some(Boolean) && !isUsed(t.i)).map(t => t.i);
     return { targets, teamsLeft, nUsed: board.teams.filter(t => isUsed(t.i)).length, spent: targets.filter(t => !t.nLeft).length };
   };
+  // v40 war-day auto-assign: enemy defenses you picked -> one attack team each, maximising listed ratings.
+  // picks [{di, pow?}] (same di may repeat: the enemy can field a lineup in several rooms). A character attacks once
+  // per war, so two teams sharing a member never both get a target, and characters of teams already used are spent.
+  // opts {used: team keys, lock: true = skip teams with characters on your defense set}. Value per (team, target) =
+  // 100 + 10·rating, −40 when the enemy power you typed is above the team's reach (short), +5 when it is within.
+  // Exact branch-and-bound over targets (fewest options first) with a greedy start; node cap keeps it < ~50 ms.
+  // -> {rows:[{k, di, def, base, pow, hit|null, powOk, why 'unlisted' (no team of yours listed) | 'out' (its answers are used/locked/spent) | 'taken' (they went to other targets) | null, alts, top}], spare,
+  //    skipped:{used, locked, spent}, n, nAssigned, nShort, exact}
+  L.parsePow = s => { if (s == null) return null; if (typeof s === 'number') return s > 0 ? Math.round(s) : null;
+    const m = /^\s*([\d.,]+)\s*([km]?)\s*$/i.exec(String(s)); if (!m) return null; const raw = m[1].replace(/,/g, '');
+    let v = parseFloat(raw); if (!(v > 0)) return null; const u = m[2].toLowerCase();
+    if (u === 'm') v *= 1e6; else if (u === 'k') v *= 1e3; else if (v < 100) v *= 1e6; else if (v < 100000) v *= 1e3;
+    return Math.round(v); };
+  L.assignAttacks = (board, picks, opts) => {
+    opts = opts || {}; const lock = opts.lock !== false; const U = new Set(opts.used || []);
+    const teams = (board && board.teams) || []; const out = { rows: [], spare: [], skipped: { used: [], locked: [], spent: [] }, n: 0, nAssigned: 0, nShort: 0, exact: true };
+    const spentC = new Set(); teams.forEach(t => { if (t.team.some(Boolean) && U.has(L.teamKey(t.team))) t.team.forEach(x => x && spentC.add(x)); });
+    const avail = new Map();
+    teams.forEach(t => { const ids = t.team.filter(Boolean); if (!ids.length) return;
+      if (U.has(L.teamKey(t.team))) { out.skipped.used.push(t.i); return; }
+      if (lock && t.defenders.length) { out.skipped.locked.push(t.i); return; }
+      if (ids.some(x => spentC.has(x))) { out.skipped.spent.push(t.i); return; }
+      avail.set(t.i, ids); });
+    const tByDi = new Map(((board && board.targets) || []).map(t => [t.di, t])), uByDi = new Map(((board && board.uncovered) || []).map(u => [u.di, u]));
+    const P = (picks || []).map((p, k) => { const t = tByDi.get(p.di), u = uByDi.get(p.di); const pow = L.parsePow(p.pow);
+      const all = t ? t.hits : []; const cand = all.filter(h => avail.has(h.i)).map(h => { const powOk = pow ? h.reach >= pow : null;
+        return { h, powOk, v: 100 + 10 * h.r + (powOk === false ? -40 : powOk ? 5 : 0) + Math.min(h.reach, 2e7) / 1e9 }; }).sort((a, b) => b.v - a.v);
+      return { k, di: p.di, pow, t, u, all, cand, pin: Number.isInteger(p.pin) ? p.pin : null, room: p.room || '' }; }).filter(p => p.t || p.u);
+    out.n = P.length;
+    const usedC = new Set(), usedT = new Set(); const cur = new Array(P.length).fill(null); let best = null, bestV = -1, nodes = 0; const CAP = 60000;
+    const fits = i => !usedT.has(i) && avail.get(i).every(x => !usedC.has(x));
+    const take = i => { usedT.add(i); avail.get(i).forEach(x => usedC.add(x)); }, drop = i => { usedT.delete(i); avail.get(i).forEach(x => usedC.delete(x)); };
+    // v41 pins: a pick may fix its team (pin = team index). Taken first, in pick order; a pin that can't attack this
+    // target is reported (pinBad 'unlisted' | 'used' | 'locked' | 'spent' | 'clash') and that pick is solved normally.
+    const pinned = new Array(P.length).fill(null), pinBad = new Array(P.length).fill(null);
+    P.forEach((p, j) => { if (p.pin == null) return; const c = p.cand.find(x => x.h.i === p.pin);
+      if (!c) { pinBad[j] = !p.all.some(h => h.i === p.pin) ? 'unlisted' : out.skipped.used.includes(p.pin) ? 'used' : out.skipped.locked.includes(p.pin) ? 'locked' : 'spent'; return; }
+      if (!fits(p.pin)) { pinBad[j] = 'clash'; return; }
+      take(p.pin); pinned[j] = c; });
+    const order = P.map((p, j) => j).filter(j => !pinned[j] && P[j].cand.length).sort((a, b) => P[a].cand.length - P[b].cand.length || P[b].cand[0].v - P[a].cand[0].v);
+    const maxRest = new Array(order.length + 1).fill(0); for (let j = order.length - 1; j >= 0; j--) maxRest[j] = maxRest[j + 1] + P[order[j]].cand[0].v;
+    // greedy start: best-value pairs first
+    { const all = []; order.forEach(j => P[j].cand.forEach(c => all.push([j, c]))); all.sort((a, b) => b[1].v - a[1].v); let v = 0; const g = new Array(P.length).fill(null);
+      all.forEach(([j, c]) => { if (!g[j] && fits(c.h.i)) { g[j] = c; take(c.h.i); v += c.v; } }); g.forEach(c => c && drop(c.h.i)); best = g; bestV = v; }
+    const dfs = (d, v) => { if (++nodes > CAP) { out.exact = false; return; } if (v + maxRest[d] <= bestV + 1e-9) return;
+      if (d === order.length) { bestV = v; best = cur.slice(); return; }
+      const j = order[d];
+      for (const c of P[j].cand) { if (!fits(c.h.i)) continue; take(c.h.i); cur[j] = c; dfs(d + 1, v + c.v); cur[j] = null; drop(c.h.i); if (nodes > CAP) return; }
+      dfs(d + 1, v); };
+    dfs(0, 0);
+    pinned.forEach((c, j) => { if (c) best[j] = c; });
+    const chosen = new Set(best.filter(Boolean).map(c => c.h.i));
+    P.forEach((p, j) => { const c = best[j]; const base = p.t ? p.t.base : p.u.base; const def = p.t ? p.t.def : p.u.def;
+      let why = null; if (!c) why = !p.t ? 'unlisted' : p.cand.length ? 'taken' : 'out';
+      const alts = p.cand.filter(x => !c || x.h.i !== c.h.i).slice(0, 2).map(x => ({ i: x.h.i, r: x.h.r, as: x.h.as, reach: x.h.reach, busy: chosen.has(x.h.i) }));
+      out.rows.push({ k: p.k, di: p.di, def, base, pow: p.pow, hit: c ? c.h : null, powOk: c ? c.powOk : null, why, alts, top: p.u ? p.u.top : null, pinned: !!pinned[j], pinBad: pinBad[j], roomKey: p.room, room: p.room ? ((L.SEASON_ROOMS.find(x => x[0] === p.room) || [])[1] || '') : '' });
+      if (c) { out.nAssigned++; if (c.powOk === false) out.nShort++; } });
+    out.spare = [...avail.keys()].filter(i => !chosen.has(i));
+    return out;
+  };
+  L.assignText = (a, tname) => { const L2 = []; L2.push(`War plan: ${a.nAssigned}/${a.n} targets assigned${a.nShort ? ` (${a.nShort} short on power)` : ''}`);
+    a.rows.forEach(r => L2.push(`• ${r.def}${r.pow ? ' (' + Math.round(r.pow / 1e4) / 100 + 'M)' : ''} → ${r.hit ? `T${r.hit.i + 1} ${tname(r.hit.i)} [${r.hit.as}] ${L.R_SYM[r.hit.r]}${r.pinned ? ' (pinned)' : ''}${r.powOk === false ? ' ⚠ short' : ''}${r.room ? ' · ' + r.room : ''}` : r.why === 'unlisted' ? 'no listed answer on your teams' : r.why === 'out' ? 'answers used up' : 'answers busy elsewhere'}`));
+    if (a.spare.length) L2.push('Spare: ' + a.spare.map(i => 'T' + (i + 1)).join(', ')); return L2.join('\n'); };
   // v37 substitutes: replace cid in an attack lineup with the best owned character not in exclude (e.g. your defense set).
   // Candidates share a team trait with cid or with 2+ other members (fallback: strongest 40 owned). Ranked by: still
   // fully matches a listed attack entry the original lineup matched (keeps), then team score at your kits.
@@ -1803,9 +2054,10 @@
   };
 
   // Discord-friendly plain text for a set of sheets: [{title, team, sheet, meta?, base?}]
-  L.threatText = items => items.map(({ title, team, sheet, meta, base }) => {
+  L.threatText = items => items.map(({ title, team, sheet, meta, base, rooms, sea }) => {
     const ml = meta ? '\n  ' + L.metaLine(meta, base) : '';
-    return threatBlock(title, team, sheet) + ml;
+    const sl = rooms || (sea && sea.length) ? '\n  season: ' + [rooms ? 'rooms vs meta ' + L.roomLine(rooms) : '', ...(sea || []).map(x => x.text)].filter(Boolean).join(' · ') : '';
+    return threatBlock(title, team, sheet) + ml + sl;
   }).join('\n\n');
   const threatBlock = (title, team, sheet) => {
     const head = `${title}: ${(team || []).filter(Boolean).map(L.name).join(', ')}`;
