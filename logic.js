@@ -93,9 +93,10 @@
     // tag counts per lens
     D.tagCount = { max: new Array(D.tags.length).fill(0), own: new Array(D.tags.length).fill(0) };
     D.chars.forEach(c => {
-      c.tset = { max: new Set(c.tg || []), own: new Set(c.tgo || []) };
-      (c.tg || []).forEach(i => D.tagCount.max[i]++);
-      (c.tgo || []).forEach(i => D.tagCount.own[i]++);
+      // v59: My roster reads every kit in full ("as owned"); tset.have keeps what your ability ranks actually unlock,
+      // so the functions you don't have yet can be shown in red (L.missTags)
+      c.tset = { max: new Set(c.tg || []), own: new Set(c.tg || []), have: new Set(c.owned ? (c.tgo || []) : []) };
+      (c.tg || []).forEach(i => { D.tagCount.max[i]++; if (c.owned) D.tagCount.own[i]++; });
     });
     return D;
   };
@@ -124,15 +125,41 @@
     const all = D.ab[cid] || [];
     const res = all.filter(a => empowered ? true : a.k === 'standard').map(a => {
       if (lens === 'own') {
-        if (a.or == null) return { a, steps: [], locked: true, rank: null, text: null };
-        return { a, steps: a.oS || a.S, locked: false, rank: a.or, text: D.texts[a.ox != null ? a.ox : a.x] };
+        // v59: the full kit is used for every calculation; lines your ranks don't unlock yet carry miss:true
+        const c = D.byId[cid], owned = !!(c && c.owned);
+        const mk = owned ? markMiss(a) : { steps: a.S, n: 0 };
+        return { a, steps: mk.steps, locked: false, ownLocked: owned && a.or == null, rank: a.mr, ownRank: owned ? a.or : null, nMiss: mk.n,
+          text: D.texts[a.x], ownText: owned && a.or != null ? D.texts[a.ox != null ? a.ox : a.x] : null };
       }
       return { a, steps: a.S, locked: false, rank: a.mr, text: D.texts[a.x] };
     });
     abCache.set(ck, res);
     return res;
   };
+  // max-rank steps your ranks don't have: whole ability when locked, else steps whose functions (tags) the rank-in-use
+  // steps don't produce (text-only lines: matched by text with the numbers removed)
+  const missCache = new WeakMap();
+  function markMiss(a) {
+    if (missCache.has(a)) return missCache.get(a);
+    let out;
+    if (a.or == null) out = { steps: a.S.map(st => Object.assign({}, st, { miss: true, missWhy: 'locked' })), n: a.S.length };
+    else if (!a.oS || a.or >= a.mr) out = { steps: a.S, n: 0 };
+    else {
+      const have = new Set(); const norm = t => String(t || '').replace(/[0-9.,]+%?/g, '#').toLowerCase();
+      const haveTxt = new Set(a.oS.map(st => norm(st.t)));
+      a.oS.forEach(st => L.stepTags(st, a.s).forEach(t => have.add(t)));
+      let n = 0;
+      const steps = a.S.map(st => { const tg = [...L.stepTags(st, a.s)].filter(t => !/^slot:/.test(t)); const mt = tg.filter(t => !have.has(t));
+        const miss = tg.length ? mt.length > 0 : !haveTxt.has(norm(st.t));
+        if (!miss) return st; n++; return Object.assign({}, st, { miss: true, missWhy: 'rank', missTags: mt }); });
+      out = { steps, n };
+    }
+    missCache.set(a, out); return out;
+  }
   L.charTags = (c, lens) => c.tset[lens === 'own' ? 'own' : 'max'];
+  // v59: functions in the full kit that this (owned) character's ability ranks don't unlock yet — tag indices
+  L.missTags = c => { if (!c || !c.owned) return []; return (c.tg || []).filter(i => !c.tset.have.has(i)); };
+  L.hasTag = (c, i) => !!(c && c.tset.have.has(i));
   L.stat = (c, k) => (c.ro && c.ro.st && c.ro.st[k] != null) ? c.ro.st[k] : null;
 
   // ------------------------------------------------------------------ condition evaluation
@@ -1217,8 +1244,8 @@
     const m = {
       spawnFill: fill,
       firstTurn: sp == null ? 0 : Math.round(sp * (1 + Math.min(100, fill) / 100)),
-      ultCost: ult ? (lens === 'own' && ult.a.oen != null ? ult.a.oen : ult.a.en) : null,
-      startEnergy: ult ? (lens === 'own' && ult.a.ose != null ? ult.a.ose : ult.a.se) : null,
+      ultCost: ult ? ult.a.en : null,
+      startEnergy: ult ? ult.a.se : null,
       reactive: steps.filter(({ s }) => s.tr.some(t => REACT.includes(t.split(':')[0]))).length,
       gated: steps.filter(({ s }) => (s.co || []).some(k => /^threshold:.*\|all/.test(k)) || (s.rf || []).some(f => f.role === 'req' && f.rel === 'ally')).length,
       rarity: Math.round(rarity)
@@ -1363,11 +1390,20 @@
 
   // ------------------------------------------------------------------ filtering
   /** filter = {inc:[tagIdx], exc:[tagIdx], any:bool, traits:{inc:[tid], exc:[tid]}, owned:bool, q:string, scope:'def'|'all'} */
+  // v59 search: name or team trait, else (3+ letters) the words anywhere in the kit text — whole kit, every mode
+  L.nameHit = (c, q) => c.n.toLowerCase().includes(q) || L.sMatch(q, c.n) >= 0 || (c.tr || []).some(t => (D.traits[t] || {}).n && (D.traits[t].n.toLowerCase().includes(q) || L.sMatch(q, D.traits[t].n) >= 0));
+  let THC = { k: null, m: new Map() };
+  L.textHits = (c, lens, q) => { q = (q || '').trim().toLowerCase(); if (q.length < 3) return [];
+    const key = lens + '|' + q + '|' + (D && D.chars.length); if (THC.k !== key) THC = { k: key, m: new Map() };
+    if (THC.m.has(c.id)) return THC.m.get(c.id);
+    const words = q.split(/\s+/).filter(Boolean), out = [];
+    L.abilities(c.id, lens).forEach(r => r.steps.forEach(st => { const t = (st.t || '').toLowerCase(); if (words.every(w => t.includes(w))) out.push({ a: r.a, st }); }));
+    THC.m.set(c.id, out); return out; };
   L.filterChars = function (f, lens) {
     const q = (f.q || '').trim().toLowerCase();
     return D.chars.filter(c => {
       if (f.owned && !c.owned) return false;
-      if (q && !c.n.toLowerCase().includes(q) && L.sMatch(q, c.n) < 0 && !(c.tr || []).some(t => (D.traits[t] || {}).n && (D.traits[t].n.toLowerCase().includes(q) || L.sMatch(q, D.traits[t].n) >= 0))) return false;
+      if (q && !L.nameHit(c, q) && !(q.length >= 3 && L.textHits(c, lens, q).length)) return false;
       const ts = L.charTags(c, lens);
       const inc = f.inc || [], exc = f.exc || [];
       if (inc.length) {
@@ -1871,6 +1907,155 @@
     out.uncovered.sort((a, b) => a.base.localeCompare(b.base) || a.def.length - b.def.length || a.def.localeCompare(b.def));
     return out;
   };
+  // ================================================================== v59 Alliance War model (official sources, Dec 2026)
+  // Sources (data/ref/official_2026-12/): blog-update-11-05-26 (Savage Showdown rules + War Tech tiers), blog-update-12-01-26
+  // (Doom Strike: 2×6 tower from Dec 6 1:00 PM PST, Floor 4 +30%, Floor 5 +40%, renamed rooms, same rules),
+  // blog-update-7-21-26 (War Tech: modules per commander per chapter, 10 → 12 squad slots, Reinforcements = hidden 2nd wave,
+  // defensive combat mods go on ONE squad each, offensive mods apply to all attacks), blog-update-4-17-26 (2D Helicarrier,
+  // floor bonuses, KO point modifiers), Help Center FAQ (2 players per room, one room per player, 10/8/6… attempt bonus,
+  // 200 per KO, room clears 10k/15k Reactor/40k Bridge — in-game Dec 4 showed Medbay 25,000).
+  L.WAR = {
+    season: { name: 'Savage Showdown', since: '2026-11-08', src: 'blog-update-11-05-26' },
+    floorBonus: { 0: 0, 1: 5, 2: 15, 3: 25, 4: 30, 5: 40 },
+    // power shown in war ≈ roster power × (1 + K × base-stat %): K from Andrew's Medbay (Floor 2, +15%) on Dec 4 —
+    // all ten defenders checked read ×1.137–1.141 (Retcon 16.77M → 19.10M)
+    powK: 0.926,
+    layouts: {
+      heli: { name: 'Helicarrier', dims: '3 × 4', cols: 3, floors: [0, 1, 2, 3], until: '2026-12-06',
+        arr: ['FD1', 'FD2', 'FD3', 'Cargo', 'Security', 'Hangar', 'Engineering', 'Medbay', 'Armory', 'Reactor', 'Bridge', 'Barracks'] },
+      doom: { name: 'Doom tower', dims: '2 × 6', cols: 2, floors: [0, 1, 2, 3, 4, 5], from: '2026-12-06',
+        // known issue (official): Grand Hall (Flight Deck 3) is locked on Floor 2 the first week
+        arr: ['FD1', 'FD2', 'Cargo', 'Security', 'FD3', 'Hangar', 'Engineering', 'Medbay', 'Armory', 'Reactor', 'Bridge', 'Barracks'], locked: { FD3: 4 } }
+    },
+    // rooms: names (Doom takeover names), points, Savage Showdown rule. scope: room = only that room, adj = rooms above/below/
+    // left/right (and itself), global = everywhere. side: who it helps. stat: base/primary-stat % for DEFENDING allies.
+    rooms: {
+      FD1: { n: 'Flight Deck 1', pts: 10000, deck: 1 }, FD2: { n: 'Flight Deck 2', pts: 10000, deck: 1 },
+      FD3: { n: 'Flight Deck 3', doom: 'Grand Hall', pts: 10000, deck: 1 },
+      Cargo: { n: 'Cargo Bay', doom: 'Conservatory', pts: 10000, rule: [{ sc: 'adj', side: 'both', t: 'On turn, characters with Offense Up gain +10% Barrier.' }] },
+      Hangar: { n: 'Hangar', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: '+15% Max Barrier to all DEFENDING allies.' }] },
+      Security: { n: 'Security', doom: 'Archive', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On Spawn, apply Defense Down to ATTACKING allies.' }] },
+      Bridge: { n: 'Bridge', doom: 'Throne Room', pts: 40000, rule: [{ sc: 'room', side: 'def', t: 'On Spawn, apply 10 Positive Effects randomly to DEFENDING allies.' }] },
+      Engineering: { n: 'Engineering', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On Spawn, DEFENDING allies gain Defense Up.' }] },
+      Reactor: { n: 'Reactor', pts: 15000, rule: [{ sc: 'room', side: 'def', t: 'On Spawn, apply Bleed to ATTACKING allies.' }] },
+      Armory: { n: 'Armory', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On turn, ATTACKING allies with Defense Down flip all active effects on self.' }] },
+      Medbay: { n: 'Medbay', doom: 'Reliquary', pts: 25000, rule: [{ sc: 'adj', side: 'def', t: 'On successful hit, DEFENDING allies gain Regeneration.' }] },
+      Barracks: { n: 'Barracks', pts: 10000, rule: [{ sc: 'global', side: 'both', t: 'On spawn, all characters gain Offense Up.' }] }
+    },
+    globalDef: [{ t: '+20% Primary Stats to DEFENDING Iron Raider and Eternal allies.', stat: 20, traits: ['IronRaider', 'Eternal'] },
+      { t: 'On turn, West Coast Avenger characters flip Offense Down.', traits: ['WestCoastAvenger'] }],
+    globalOff: [{ t: 'On turn, West Coast Avenger characters flip Offense Down.', traits: ['WestCoastAvenger'] },
+      { t: 'On WAR OFFENSE, on Spawn, if Sabretooth (Breaker) has 3 Menace allies: an enemy Blue Marvel using its Ultimate or Professor Xavier using his Special gains 2 Exhausted and all Menace allies gain Revive Once; enemy Xavier cannot Mind Control; Exhausted enemies cannot reduce negative effects or deal Max-Health damage.', traits: ['Menace'] }],
+    exhausted: 'Defenders gain War Exhausted after each win: −20% Armor/Damage/Focus/Resistance, +20% damage taken per stack, max 4 (community).',
+    points: { ko: 200, attempt: [10, 8, 6, 4, 2, 0], note: 'Help Center: 10 / 8 / 6 … down to 0; canceled combat counts. In-game Dec 4 showed +8 after 1 try and +5 after 2.' },
+    // War Tech tiers (blog-update-11-05-26). unlock = mods needed before the tier opens. kind: def (one squad each) / off (all
+    // attacks) / slot (+1 defensive squad) / reinf (+5 reinforcements). stat: % to Damage/Armor/Resistance/Focus (no Health).
+    tech: [
+      { tier: 1, unlock: 0, cost: 500, mods: [
+        { k: 'def-surge', kind: 'def', n: 'Defensive Surge', t: 'All allies gain +10% Damage, Armor, Resistance, and Focus.', stat: 10 },
+        { k: 'def-bleed1', kind: 'def', n: 'Bleeding Onslaught', t: 'At the end of each ally’s turn, apply Bleed to a random enemy.' },
+        { k: 'off-surge1', kind: 'off', n: 'Offensive Surge', t: 'All allies gain +10% Damage, Armor, Resistance, and Focus.', stat: 10 }] },
+      { tier: 2, unlock: 2, cost: 500, mods: [
+        { k: 'reinf2', kind: 'reinf', n: 'Reinforcements', t: '+5 Reinforcements', n5: 5 },
+        { k: 'def-evasive', kind: 'def', n: 'Evasive Counter', t: 'When any ally successfully dodges, that character gains Offense Up.' }] },
+      { tier: 3, unlock: 5, cost: 1000, mods: [
+        { k: 'slot3', kind: 'slot', n: 'Extra Defense', t: '+1 Team Slot' },
+        { k: 'def-bleed3', kind: 'def', n: 'Bleeding Onslaught', t: 'At the end of each ally’s turn, apply Bleed to a random enemy.' },
+        { k: 'off-vengeful', kind: 'off', n: 'Vengeful Fallen', t: 'On Death, apply Offense Up to all allies.' }] },
+      { tier: 4, unlock: 8, cost: 1000, mods: [
+        { k: 'reinf4', kind: 'reinf', n: 'Reinforcements', t: '+5 Reinforcements', n5: 5 },
+        { k: 'def-momentum', kind: 'def', n: 'Momentum Theft', t: 'On spawn, drain all enemies’ Speed Bar and fill your own.' },
+        { k: 'off-bio', kind: 'off', n: 'Bio Superiority', t: 'Bio allies gain +10% Damage, Armor, Resistance, and Focus.', stat: 10, origin: 'Bio' },
+        { k: 'off-bloodletter', kind: 'off', n: 'Bloodletter’s Resolve', t: 'When applying Bleed, gain Defense Up.' }] },
+      { tier: 5, unlock: 15, cost: 1000, mods: [
+        { k: 'reinf5', kind: 'reinf', n: 'Reinforcements', t: '+5 Reinforcements', n5: 5 },
+        { k: 'def-raid', kind: 'def', n: 'Raid Rules', t: 'This combat uses Raid rules.' },
+        { k: 'off-surge5', kind: 'off', n: 'Offensive Surge', t: 'All allies gain +10% Damage, Armor, Resistance, and Focus.', stat: 10 },
+        { k: 'off-tech', kind: 'off', n: 'Tech Superiority', t: 'Tech allies gain +10% Damage, Armor, Resistance, and Focus.', stat: 10, origin: 'Tech' }] },
+      { tier: 6, unlock: 19, cost: 2000, mods: [
+        { k: 'reinf6', kind: 'reinf', n: 'Reinforcements', t: '+5 Reinforcements', n5: 5 },
+        { k: 'def-final', kind: 'def', n: 'Final Surge', t: 'Spawn with Speed Up. Applies after all other on-spawn effects.' },
+        { k: 'off-silence', kind: 'off', n: 'Silencing Strike', t: 'On successful hit, apply Heal Block.' },
+        { k: 'off-mystic', kind: 'off', n: 'Mystic Superiority', t: 'Mystic allies gain +10% Damage, Armor, Resistance, and Focus.', stat: 10, origin: 'Mystic' }] },
+      { tier: 7, unlock: 27, cost: 2500, mods: [
+        { k: 'slot7', kind: 'slot', n: 'Extra Defense', t: '+1 Team Slot' },
+        { k: 'def-gambit', kind: 'def', n: 'Opening Gambit', t: 'On spawn, the enemy with the highest Speed takes 90% of their Max Health as permanent damage. Only triggers once.' },
+        { k: 'off-thrive', kind: 'off', n: 'Thrive on Pain', t: 'On Bleed damage, gain Offense Up.' },
+        { k: 'off-mutant', kind: 'off', n: 'Mutant Superiority', t: 'Mutant allies gain +10% Damage, Armor, Resistance, and Focus.', stat: 10, origin: 'Mutant' },
+        { k: 'off-skill', kind: 'off', n: 'Skill Superiority', t: 'Skill allies gain +10% Damage, Armor, Resistance, and Focus.', stat: 10, origin: 'Skill' }] }
+    ]
+  };
+  L.warMods = () => L.WAR.tech.flatMap(t => t.mods.map(m => Object.assign({ tier: t.tier, unlock: t.unlock, cost: t.cost }, m)));
+  // War Tech state from the unlocked mod keys: tiers open, token cost, squad slots (10 + extra), reinforcement capacity,
+  // which unlocks are not allowed yet (tier needs more mods)
+  // free = War Solo progression Reward/Cosmetic nodes you've unlocked (free, but they count toward tier requirements —
+  // the official post lists only combat mods, so Tier 7's 27 can't be reached from those alone). free == null → unknown:
+  // every tier shown open and nothing flagged.
+  L.warTech = (keys, free) => {
+    const K = new Set(keys || []), mods = L.warMods(), on = mods.filter(m => K.has(m.k)), known = free != null && free !== '' && !isNaN(+free), fr = known ? +free : 0;
+    const count = on.length, open = L.WAR.tech.filter(t => !known || count + fr >= t.unlock || t.tier === 1).map(t => t.tier);
+    // a mod is valid if the unlocks in LOWER tiers (+ free nodes) reach its tier's requirement
+    const bad = known ? on.filter(m => on.filter(x => x.tier < m.tier).length + fr < m.unlock).map(m => m.k) : [];
+    return { count, free: known ? fr : null, on: on.map(m => m.k), slots: 10 + on.filter(m => m.kind === 'slot').length, reinf: on.filter(m => m.kind === 'reinf').reduce((t, m) => t + (m.n5 || 5), 0),
+      defMods: on.filter(m => m.kind === 'def'), offMods: on.filter(m => m.kind === 'off'), tokens: on.reduce((t, m) => t + m.cost, 0), open, bad };
+  };
+  // grid helpers: cell index -> floor/row/col; adjacency = up/down/left/right
+  L.warGrid = kind => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.heli; const cols = Lo.cols, rows = Lo.floors.length;
+    return { cols, rows, floorOf: i => Lo.floors[Math.floor(i / cols)], adj: i => { const r = Math.floor(i / cols), c = i % cols, o = [];
+      if (r > 0) o.push(i - cols); if (r < rows - 1) o.push(i + cols); if (c > 0) o.push(i - 1); if (c < cols - 1) o.push(i + 1); return o; } }; };
+  // what applies to DEFENDING squads in roomId: floor bonus, [ROOM] rule of that room, [ADJACENT] rules of neighbours (and
+  // itself), [GLOBAL] room rules, season global defense rules. destroyed rooms lose their rule.
+  L.warRoomRules = (kind, arr, roomId, destroyed) => {
+    const G = L.warGrid(kind), i = (arr || []).indexOf(roomId), D0 = new Set(destroyed || []); if (i < 0) return null;
+    const floor = G.floorOf(i), out = [];
+    (arr || []).forEach((rid, j) => { const R = L.WAR.rooms[rid]; if (!R || !R.rule || D0.has(rid)) return;
+      R.rule.forEach(ru => { const hits = ru.sc === 'global' || (ru.sc === 'room' && j === i) || (ru.sc === 'adj' && (j === i || G.adj(j).includes(i)));
+        if (hits) out.push(Object.assign({ from: rid, fromName: L.warRoomName(kind, rid) }, ru)); }); });
+    return { floor, floorPct: L.WAR.floorBonus[floor] || 0, rules: out, adj: G.adj(i).map(j => arr[j]) };
+  };
+  // defensive boosts landing on each room from [ROOM]/[ADJACENT] rules (globals reach everyone, so they don't separate rooms)
+  L.warBoosts = (kind, arr, destroyed) => (arr || []).map(rid => { const r = L.warRoomRules(kind, arr, rid, destroyed);
+    return r ? r.rules.filter(x => x.sc !== 'global' && x.side !== 'off').length : 0; });
+  // known rule combos for a room (from the rules that reach it)
+  L.warCombos = rules => { const f = new Set((rules || []).map(r => r.from)), o = [];
+    if (f.has('Security') && f.has('Armory')) o.push('Security + Armory: attackers spawn with Defense Down, then flip all their effects each turn — positives turn negative (Barracks’ Offense Up becomes Offense Down).');
+    if (f.has('Engineering') && f.has('Hangar')) o.push('Engineering + Hangar: your defenders open with Defense Up behind +15% Max Barrier.');
+    if (f.has('Cargo') && f.has('Barracks')) o.push('Cargo Bay + Barracks: everyone spawns with Offense Up, so Cargo’s +10% Barrier ticks every turn — for attackers too.');
+    if (f.has('Medbay') && f.has('Engineering')) o.push('Medbay + Engineering: Defense Up plus Regeneration on hits — slows burst teams.');
+    return o; };
+  // community layout patterns (alliance leaders arrange the rooms in peacetime)
+  L.WAR.patterns = [
+    { n: 'Vise', t: 'Security and Engineering on the outside of one row, your key room (Bridge / Reactor) between them — the middle room gets both boosts plus its own.' },
+    { n: 'Firewall', t: 'Security and Engineering side by side on one row, shielding the rooms behind them; boosts double up on that row.' },
+    { n: 'Catty-corner', t: 'Security and Engineering touch diagonally, so two rooms each get both — the side without the boosts is the weak spot.' },
+    { n: 'Pillar of Power', t: 'Security and Engineering stacked in one column with the Bridge underneath.' },
+    { n: 'Basement globals', t: 'The global rooms (Barracks this season) at the back, so attackers have to dig to reach them.' },
+    { n: '4 corners', t: 'Valuable rooms spread to the corners, forcing attackers to tunnel down several columns.' }];
+  L.warRoomName = (kind, rid) => { const R = L.WAR.rooms[rid] || {}; return kind === 'doom' && R.doom ? R.doom : R.n || rid; };
+  // one defending squad in war: per member base-stat % (floor + season trait rule) and Damage/Armor/Resist/Focus % (Defensive
+  // Surge if that squad carries it); war power ≈ power × (1 + K × base-stat %). Stats stack additively (assumption).
+  L.warDefense = (team, ctx) => {
+    ctx = ctx || {}; const floorPct = ctx.floorPct || 0, mods = new Set(ctx.mods || []);
+    const surge = mods.has('def-surge') ? 10 : 0; let pow = 0, wpow = 0;
+    const members = (team || []).filter(Boolean).map(id => { const c = D.byId[id]; const p = L.charPow(id);
+      const seas = L.WAR.globalDef.filter(g => g.stat && g.traits.some(t => L.hasTrait(id, t))).reduce((t, g) => t + g.stat, 0);
+      const base = floorPct + seas, st = (c && c.ro && c.ro.st) || {};
+      const w = Math.round(p * (1 + L.WAR.powK * base / 100)); pow += p; wpow += w;
+      const mul = (k, extra) => st[k] != null ? Math.round(st[k] * (1 + (base + (extra || 0)) / 100)) : null;
+      return { id, pow: p, wpow: w, basePct: base, seasonPct: seas, otherPct: surge,
+        stats: { health: mul('health'), damage: mul('damage', surge), armor: mul('armor', surge), focus: mul('focus', surge), resist: mul('resist', surge), speed: st.speed != null ? st.speed : null } }; });
+    return { members, pow, wpow, mult: pow ? wpow / pow : 1, floorPct, surge };
+  };
+  // one attacking team with the offensive mods you have: Damage/Armor/Resist/Focus % per member (Offensive Surge stacks,
+  // origin Superiority adds for matching members)
+  L.warOffense = (team, offKeys) => {
+    const K = new Set(offKeys || []), mods = L.warMods().filter(m => K.has(m.k) && m.kind === 'off' && m.stat);
+    return (team || []).filter(Boolean).map(id => { const parts = mods.filter(m => !m.origin || L.hasTrait(id, m.origin));
+      return { id, pct: parts.reduce((t, m) => t + m.stat, 0), from: parts.map(m => m.n) }; });
+  };
+  // characters can attack OR defend: ids in both your defense (squads + reinforcements) and your attack teams
+  L.warClash = (defTeams, reinf, atkTeams) => { const d = new Set([...(defTeams || []).flat(), ...Object.values(reinf || {}).flat()].filter(Boolean));
+    return [...new Set((atkTeams || []).flat().filter(id => id && d.has(id)))]; };
   // v37 war-day mode: board (L.attackBoard) + used team keys (L.teamKey) -> targets with answers left.
   // Each target gets left (unused hits, best first), usedHits, nLeft; order: targets with answers left (best unused
   // rating, then power reach), then the ones whose every answer is used ("spent"). teamsLeft = unused team indices.
