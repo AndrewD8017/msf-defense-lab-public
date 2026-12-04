@@ -1932,15 +1932,15 @@
     rooms: {
       FD1: { n: 'Flight Deck 1', pts: 10000, deck: 1 }, FD2: { n: 'Flight Deck 2', pts: 10000, deck: 1 },
       FD3: { n: 'Flight Deck 3', doom: 'Grand Hall', pts: 10000, deck: 1 },
-      Cargo: { n: 'Cargo Bay', doom: 'Conservatory', pts: 10000, rule: [{ sc: 'adj', side: 'both', t: 'On turn, characters with Offense Up gain +10% Barrier.' }] },
-      Hangar: { n: 'Hangar', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: '+15% Max Barrier to all DEFENDING allies.' }] },
-      Security: { n: 'Security', doom: 'Archive', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On Spawn, apply Defense Down to ATTACKING allies.' }] },
-      Bridge: { n: 'Bridge', doom: 'Throne Room', pts: 40000, rule: [{ sc: 'room', side: 'def', t: 'On Spawn, apply 10 Positive Effects randomly to DEFENDING allies.' }] },
-      Engineering: { n: 'Engineering', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On Spawn, DEFENDING allies gain Defense Up.' }] },
-      Reactor: { n: 'Reactor', pts: 15000, rule: [{ sc: 'room', side: 'def', t: 'On Spawn, apply Bleed to ATTACKING allies.' }] },
-      Armory: { n: 'Armory', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On turn, ATTACKING allies with Defense Down flip all active effects on self.' }] },
-      Medbay: { n: 'Medbay', doom: 'Reliquary', pts: 25000, rule: [{ sc: 'adj', side: 'def', t: 'On successful hit, DEFENDING allies gain Regeneration.' }] },
-      Barracks: { n: 'Barracks', pts: 10000, rule: [{ sc: 'global', side: 'both', t: 'On spawn, all characters gain Offense Up.' }] }
+      Cargo: { n: 'Cargo Bay', doom: 'Conservatory', pts: 10000, rule: [{ sc: 'adj', side: 'both', t: 'On turn, characters with Offense Up gain +10% Barrier.', kw: 'Barrier', km: 'cond', fit: 'kit plays off Barrier' }] },
+      Hangar: { n: 'Hangar', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: '+15% Max Barrier to all DEFENDING allies.', kw: 'Barrier', km: 'any', fit: 'kit makes Barrier (higher cap)' }] },
+      Security: { n: 'Security', doom: 'Archive', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On Spawn, apply Defense Down to ATTACKING allies.', kw: 'Defense Down', km: 'cond', fit: 'kit punishes enemies with Defense Down' }] },
+      Bridge: { n: 'Bridge', doom: 'Throne Room', pts: 40000, rule: [{ sc: 'room', side: 'def', t: 'On Spawn, apply 10 Positive Effects randomly to DEFENDING allies.', kw: 'positive effect', km: 'cond', fit: 'kit plays off positive effects' }] },
+      Engineering: { n: 'Engineering', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On Spawn, DEFENDING allies gain Defense Up.', kw: 'Defense Up', km: 'cond', fit: 'kit plays off Defense Up' }] },
+      Reactor: { n: 'Reactor', pts: 15000, rule: [{ sc: 'room', side: 'def', t: 'On Spawn, apply Bleed to ATTACKING allies.', kw: 'Bleed', km: 'cond', fit: 'kit plays off Bleed' }] },
+      Armory: { n: 'Armory', pts: 10000, rule: [{ sc: 'adj', side: 'def', t: 'On turn, ATTACKING allies with Defense Down flip all active effects on self.', kw: 'Defense Down', km: 'any', fit: 'kit applies Defense Down (Armory then flips attackers)' }] },
+      Medbay: { n: 'Medbay', doom: 'Reliquary', pts: 25000, rule: [{ sc: 'adj', side: 'def', t: 'On successful hit, DEFENDING allies gain Regeneration.', kw: 'Regeneration', km: 'cond', fit: 'kit plays off Regeneration' }] },
+      Barracks: { n: 'Barracks', pts: 10000, rule: [{ sc: 'global', side: 'both', t: 'On spawn, all characters gain Offense Up.', kw: 'Offense Up', km: 'cond', fit: 'kit plays off Offense Up' }] }
     },
     globalDef: [{ t: '+20% Primary Stats to DEFENDING Iron Raider and Eternal allies.', stat: 20, traits: ['IronRaider', 'Eternal'] },
       { t: 'On turn, West Coast Avenger characters flip Offense Down.', traits: ['WestCoastAvenger'] }],
@@ -2053,6 +2053,47 @@
     return (team || []).filter(Boolean).map(id => { const parts = mods.filter(m => !m.origin || L.hasTrait(id, m.origin));
       return { id, pct: parts.reduce((t, m) => t + m.stat, 0), from: parts.map(m => m.n) }; });
   };
+  // ---- v60 kit lean: what the kit itself says about war offense vs defense (full kits). off = lines scoped WAR OFFENSE /
+  // OFFENSE only; def = lines scoped WAR DEFENSE / DEFENSE. 'offense' = clearly offensive kit (keep for attack).
+  const LEANC = new Map();
+  L.charLean = id => { if (LEANC.has(id)) return LEANC.get(id); let off = 0, def = 0;
+    L.abilities(id, 'max').forEach(r => r.steps.forEach(st => { const m = (st.sc || '').split(',');
+      if (!st.def && m.some(x => x === 'WAR OFFENSE' || x === 'OFFENSE')) off++; if (m.some(x => x === 'WAR DEFENSE' || x === 'DEFENSE')) def++; }));
+    const o = { off, def }; LEANC.set(id, o); return o; };
+  L.teamLean = team => { const ids = (team || []).filter(Boolean); let off = 0, def = 0; const by = [];
+    ids.forEach(id => { const c = L.charLean(id); off += c.off; def += c.def; if (c.off) by.push({ id, off: c.off, def: c.def }); });
+    const lean = off >= 10 && off >= 3 * (def + 1) ? 'offense' : off >= 5 && off > 2 * def ? 'leans offense' : def >= 10 && def >= 2 * (off + 1) ? 'defense' : 'balanced';
+    return { off, def, lean, by: by.sort((a, b) => b.off - a.off) }; };
+  // ---- v60 room fit: which room rules a squad's kit uses (see L.squadFit)
+  const KWC = new Map();
+  // km 'any' = the kit mentions it on war defense; 'cond' = a line depends on it (if / while / with / for each / has … <word>)
+  const CONDW = '(?:\\bif\\b|\\bwhile\\b|\\bwhen\\b|for each|\\bper\\b|\\bhas\\b|\\bhave\\b|\\bwith\\b|\\bwithout\\b)[^.;]{0,50}?';
+  L.kitMentions = (id, kw, km) => { const k = id + '|' + kw + '|' + (km || 'any'); if (KWC.has(k)) return KWC.get(k); const re = new RegExp((km === 'cond' ? CONDW : '') + kw, 'i');
+    const v = L.abilities(id, 'max').some(r => r.steps.some(st => st.def && re.test(st.t || ''))); KWC.set(k, v); return v; };
+  // a squad uses a rule when 2+ members have lines that depend on it ('cond') or make it ('any')
+  L.squadFit = (team, rules) => (rules || []).filter(ru => ru.kw).map(ru => ({ from: ru.from, fromName: ru.fromName, sc: ru.sc, fit: ru.fit, ids: (team || []).filter(id => id && L.kitMentions(id, ru.kw, ru.km)) }))
+    .filter(x => {const ru = (rules || []).find(r => r.from === x.from); return x.ids.length >= 2; });
+  // every room of the layout scored for your defense: war power with that floor, plus +3% per room/adjacent rule a squad's kit
+  // uses and +1% per other room/adjacent rule helping defenders there (rough guide; the game doesn't publish rule values)
+  L.roomCompare = (kind, arr, teams, opts) => { opts = opts || {}; const mods = opts.mods || {}; const sq = (teams || []).map(t => (t || []).filter(Boolean)).filter(t => t.length);
+    const rows = (arr || []).map((rid, i) => { const rr = L.warRoomRules(kind, arr, rid, opts.destroyed); const local = rr.rules.filter(r => r.sc !== 'global' && r.side !== 'off');
+      let wpow = 0, est = 0; const per = sq.map((t, si) => { const wd = L.warDefense(t, { floorPct: rr.floorPct, mods: mods[si] || [] });
+        const fits = L.squadFit(t, local); const e = wd.wpow * (1 + 0.03 * fits.length + 0.01 * (local.length - fits.length)); wpow += wd.wpow; est += e;
+        return { si, wpow: wd.wpow, est: Math.round(e), fits }; });
+      return { rid, i, floor: rr.floor, floorPct: rr.floorPct, pts: (L.WAR.rooms[rid] || {}).pts || 0, rules: rr.rules, local, boosts: local.length, wpow, est: Math.round(est), per,
+        fitN: per.reduce((t, p) => t + p.fits.length, 0), locked: kind === 'doom' && (L.WAR.layouts.doom.locked || {})[rid] != null }; });
+    const rk = rows.slice().sort((a, b) => b.est - a.est); rk.forEach((r, k) => { r.rank = k + 1; }); return rows; };
+  // ---- v60 split: defense first, but clearly offensive kits stay on attack. pool = candidate teams (5 owned members);
+  // offense teams picked first (most offense lines, no shared characters), then the best defense scores fill the slots.
+  L.splitTeams = (pool, slots, lens) => { lens = lens || 'own'; const seen = new Set(), cand = [];
+    (pool || []).forEach(t => { const ids = (t || []).filter(id => id && D.byId[id] && D.byId[id].owned); if (ids.length !== 5) return; const k = L.teamKey(ids); if (seen.has(k)) return; seen.add(k);
+      cand.push({ t: ids, key: k, lean: L.teamLean(ids) }); });
+    const used = new Set(), off = [], def = [];
+    cand.filter(c => c.lean.lean === 'offense').sort((a, b) => b.lean.off - a.lean.off).forEach(c => { if (c.t.some(id => used.has(id))) return; c.t.forEach(id => used.add(id)); off.push(c); });
+    const rest = cand.filter(c => c.lean.lean !== 'offense' && !c.t.some(id => used.has(id)));
+    rest.forEach(c => { c.score = L.teamScore(c.t, lens).score; }); rest.sort((a, b) => b.score - a.score);
+    rest.forEach(c => { if (def.length >= (slots || 10) || c.t.some(id => used.has(id))) return; c.t.forEach(id => used.add(id)); def.push(c); });
+    return { def, off, pool: cand.length }; };
   // characters can attack OR defend: ids in both your defense (squads + reinforcements) and your attack teams
   L.warClash = (defTeams, reinf, atkTeams) => { const d = new Set([...(defTeams || []).flat(), ...Object.values(reinf || {}).flat()].filter(Boolean));
     return [...new Set((atkTeams || []).flat().filter(id => id && d.has(id)))]; };
