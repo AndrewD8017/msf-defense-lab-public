@@ -1430,6 +1430,30 @@
   L.RES_LABEL = { held: 'Held', fell: 'Fell', won: 'Won', lost: 'Lost', def: 'My defense', att: 'My attack' };
   L.resId = (now, rnd) => `${now == null ? Date.now() : now}-${(rnd == null ? Math.random() : rnd).toString(36).slice(2, 8) || '0'}`;
   L.resGood = r => r.outcome === 'held' || r.outcome === 'won';
+  // v52: plain date label ("Today", "Yesterday", "Dec 2", "Dec 2, 2025") and the folded "more details" summary of the log form
+  const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  L.resDateLabel = (d, today) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return '';
+    const [y, m, dd] = d.split('-').map(Number);
+    if (today && /^\d{4}-\d{2}-\d{2}$/.test(today)) {
+      if (d === today) return 'Today';
+      const t = new Date(Date.UTC(...today.split('-').map((v, i) => i === 1 ? +v - 1 : +v))), x = new Date(Date.UTC(y, m - 1, dd));
+      if ((t - x) === 864e5) return 'Yesterday';
+      if (+today.slice(0, 4) === y) return MON[m - 1] + ' ' + dd;
+    }
+    return MON[m - 1] + ' ' + dd + ', ' + y;
+  };
+  L.resMoreText = (d, today) => {
+    const p = [L.resDateLabel(d.date, today) || 'no date'];
+    if (d.label && String(d.label).trim()) p.push(String(d.label).trim());
+    const a = d.attempts === '' || d.attempts == null ? null : +d.attempts;
+    if (a != null && !isNaN(a)) p.push(a + (a === 1 ? ' try' : ' tries'));
+    if (d.notes && String(d.notes).trim()) p.push('notes');
+    return p.join(' · ');
+  };
+  // v52: one plain headline per side for the results card: {pct, text}
+  L.resHeadline = s => [s.def ? { k: 'def', pct: s.holdRate, text: 'Defense held ' + s.held + '/' + s.def } : null,
+    s.att ? { k: 'att', pct: s.winRate, text: 'Attacks won ' + s.won + '/' + s.att } : null].filter(Boolean);
   L.teamKey = team => (team || []).filter(Boolean).slice().sort().join(',');
   const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z'));
   const cleanTeam = t => { const out = []; (Array.isArray(t) ? t : []).forEach(x => { if (typeof x === 'string' && D && D.byId[x] && !out.includes(x) && out.length < 5) out.push(x); }); while (out.length < 5) out.push(null); return out; };
@@ -2104,6 +2128,42 @@
       (t.kit ? ` · kit ${t.kit.label} ${t.kit.risk}` : '') + (t.stand ? '' : ` · ours ${(t.field.pow / 1e6).toFixed(2)}M${t.enough === true ? ' ✓' : t.enough === false ? ' short' : ''}`)));
     if (sheet.total > sheet.top.length) { const more = sheet.hard - sheet.top.filter(t => t.r >= 3).length; lines.push(`  +${sheet.total - sheet.top.length} more listed${more ? ` (${more} more at ▲▲▲)` : ''}`); }
     return lines.join('\n');
+  };
+
+  // v53 character page: plain kit facts from L.metrics -> [{s: short summary word, l: plain pill text, cls}]
+  L.kitFacts = m => {
+    const out = [];
+    if (!m) return out;
+    if (m.ultFirst) out.push({ s: 'ultimate on turn one', l: 'Ultimate ready on turn one', cls: 'ok' });
+    if (m.gated) out.push({ s: `${m.gated} line${m.gated > 1 ? 's' : ''} need a teammate`, l: `${m.gated} line${m.gated > 1 ? 's' : ''} only work with the right teammate`, cls: 'warn' });
+    else out.push({ s: 'works with anyone', l: 'Works with anyone — no line needs a teammate', cls: 'ok' });
+    if (m.reactive) out.push({ s: `${m.reactive} reactive`, l: `${m.reactive} line${m.reactive > 1 ? 's react' : ' reacts'} to the enemy (counter, assist, on hit…)`, cls: '' });
+    if (m.firstTurn) out.push({ s: `speed ${m.firstTurn}`, l: `Speed on turn one: ${m.firstTurn}`, cls: '' });
+    if (m.spawnFill) out.push({ s: `+${m.spawnFill}% bar`, l: `Starts with +${m.spawnFill}% speed bar`, cls: '' });
+    if (m.ultCost != null) out.push({ s: `ult ${m.ultCost}`, l: `Ultimate costs ${m.ultCost} energy (starts with ${m.startEnergy})`, cls: '' });
+    return out;
+  };
+  L.kitSummary = m => L.kitFacts(m).slice(0, 3).map(f => f.s).join(' · ');
+  // v53 (L.bestAt): the roles a character is best at -> 'Disruptor 5 · Reactive 5 · Burst 5' (level 4+; else the top two)
+  L.bestAt = r => {
+    const ks = L.ROLES.filter(R => (r[R] || 0) > 0).sort((a, b) => (r[b] || 0) - (r[a] || 0) || L.ROLES.indexOf(a) - L.ROLES.indexOf(b));
+    const hi = ks.filter(R => r[R] >= 4);
+    const sh = hi.length ? hi : ks.slice(0, 2);
+    return sh.slice(0, 3).map(R => `${R} ${r[R]}`).join(' · ') + (sh.length > 3 ? ` · +${sh.length - 3}` : '') || 'no clear role';
+  };
+  // v55 (L.npWhy): a Next-pick candidate's reasons in plain words -> {good:[..], bad:[..]}
+  L.npWhy = r => {
+    const g = [], pl = (n, a, b) => n === 1 ? a : b;
+    if (!r) return { good: g, bad: [] };
+    if (r.bias) g.push('same team');
+    if (r.unlocked) g.push(`switches on ${r.unlocked} ${pl(r.unlocked, 'line', 'lines')}`);
+    if (r.progress) g.push(r.progress === 1 ? 'a team bonus gets closer' : `${r.progress} team bonuses get closer`);
+    if (r.linksOut) g.push(`helps the team ${r.linksOut} ${pl(r.linksOut, 'way', 'ways')}`);
+    if (r.linksIn) g.push(`gets ${r.linksIn} ${pl(r.linksIn, 'boost', 'boosts')}`);
+    const nr = r.newRoles || [];
+    if (nr.length) g.push('adds ' + nr.slice(0, 2).join(', ') + (nr.length > 2 ? ` +${nr.length - 2}` : ''));
+    const bad = (r.conflictWith || []).map(x => 'clashes with ' + L.name(x));
+    return { good: g, bad };
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = L; else root.L = L;
