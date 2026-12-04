@@ -512,6 +512,69 @@
   // v43 suggestion list for a query over [{lab, ...}] items: best matches first, ties by shorter label
   L.suggestRank = (q, items, k) => items.map(x => ({ x, s: L.sMatch(q, x.lab) })).filter(o => o.s >= 0)
     .sort((a, b) => a.s - b.s || a.x.lab.localeCompare(b.x.lab)).slice(0, k || 8).map(o => o.x);
+  // v58 roster factor — your roster's builds enter every score at "your roster ranks":
+  // f = (members' average power ÷ your war-ready core)^0.5, kept between 0.25 and 1.35. War-ready core = the median power
+  // of your 150 strongest characters (war fields up to ~150 per side). Power is the game's own build number: level, gear,
+  // stars, diamonds, ISO-8 and ability levels all raise it, so it carries the roster's stats into the score. Empty slots
+  // don't count; unowned members count as 0 power. At 20% less power than the core a team keeps ~89% of its kit score,
+  // at half ~71%; a team 50% stronger gets ~122%.
+  L.ROSTER = { on: true, exp: 0.5, lo: 0.25, hi: 1.35, core: 150 };
+  let RREF = null, RREF_D = null;
+  L.rosterRef = () => { if (RREF != null && RREF_D === D) return RREF; RREF_D = D; const p = D.chars.filter(c => c.ro).map(c => c.ro.pow || 0).sort((a, b) => b - a).slice(0, L.ROSTER.core);
+    RREF = p.length ? p[Math.floor(p.length / 2)] : 0; return RREF; };
+  L.charPow = id => ((D.byId[id] || {}).ro || {}).pow || 0;
+  L.rosterFactor = team => {
+    const ids = (team || []).filter(Boolean), ref = L.rosterRef();
+    if (!ids.length || !ref) return { f: 1, pow: 0, mean: 0, ref, n: ids.length };
+    const pow = ids.reduce((t, id) => t + L.charPow(id), 0), mean = pow / ids.length;
+    const f = Math.max(L.ROSTER.lo, Math.min(L.ROSTER.hi, Math.pow(mean / ref, L.ROSTER.exp)));
+    const weakest = ids.slice().sort((a, b) => L.charPow(a) - L.charPow(b))[0];
+    return { f: Math.round(f * 1000) / 1000, pow, mean, ref, n: ids.length, weakest };
+  };
+  // v58 build completeness of one character (for display + upgrade advice): gear (tier + slots), ability levels vs T4,
+  // stars + diamonds, ISO-8 class level, level — each 0..1, plus what is still open
+  L.buildOf = id => {
+    const c = D.byId[id]; if (!c || !c.ro) return null; const ro = c.ro;
+    const gear = Math.min(1, ((ro.gear || 1) - 1 + (ro.gear >= 21 ? 0 : (ro.gs || 0) / 6)) / 20);
+    const ab = ro.ab || {}; const abl = Math.min(1, ((ab.basic || 0) + (ab.special || 0) + (ab.ultimate || 0) + (ab.passive || 0)) / 26);
+    const stars = Math.min(1, ((ro.ys || 0) + (ro.rs || 0) + (ro.dia || 0)) / 19);
+    const CI = { green: 0, blue: 5, purple: 10, orange: 15 }; const isoRaw = ro.iso ? (CI[ro.isoc] || 0) + (ro.isol || 0) : 0; const iso = Math.min(1, isoRaw / 18);
+    const lvl = Math.min(1, (ro.lvl || 0) / 110);
+    const open = [];
+    if (ro.gear < 21) open.push('gear ' + ro.gear + (ro.gs ? ` (${ro.gs}/6)` : '') + ' → 21');
+    const capT4 = { basic: 7, special: 7, ultimate: 7, passive: 5 }; const low = Object.keys(capT4).filter(k => (ab[k] || 0) < capT4[k]);
+    if (low.length) open.push('abilities ' + [ab.basic, ab.special, ab.ultimate, ab.passive].map(x => x || 0).join('/') + ' → 7/7/7/5');
+    if ((ro.rs || 0) < 7) open.push((ro.rs || 0) + ' red stars → 7'); else if ((ro.dia || 0) < 5) open.push((ro.dia || 0) + ' diamonds → 5');
+    if (isoRaw < 18) open.push('ISO ' + (ro.iso ? (ro.isoc || '') + ' ' + (ro.isol || '') : 'none') + ' → orange 3');
+    if ((ro.lvl || 0) < 110) open.push('level ' + ro.lvl + ' → 110');
+    const pct = Math.round(100 * (0.3 * gear + 0.25 * abl + 0.15 * stars + 0.15 * iso + 0.15 * lvl));
+    return { pct, gear, abl, stars, iso, lvl, open, pow: ro.pow || 0 };
+  };
+  // v58 what to build next: for each of your teams (5 known members, kit score at your roster ranks), how much the score
+  // would rise if one member were brought up to your war-ready core power (members already at or above it gain nothing).
+  // -> [{id, gain (sum over its best 3 teams), best, teams:[{i, label, gain}], pow, ref, build}] best first
+  // opts.minFrac (default 0.4): only characters already at 40%+ of the core power ("finish these" — the cheap wins);
+  // whole teams that are mostly unbuilt are L.teamsToBuild's job
+  L.buildNext = (teams, lens, k, opts) => {
+    lens = lens || 'own'; const ref = L.rosterRef(); const by = {}; const minP = ((opts && opts.minFrac != null) ? opts.minFrac : 0.4) * ref;
+    (teams || []).forEach((t, i) => { const ids = (t.team || t).filter(Boolean); if (ids.length < 5 || !ids.every(id => D.byId[id])) return;
+      const sc = L.teamScore(ids, lens); if (sc.kitRaw <= 0) return; const f0 = sc.f;
+      ids.forEach(id => { const p = L.charPow(id); if (p >= ref || p < minP) return;
+        const pow = sc.rf.pow - p + ref, mean = pow / ids.length;
+        const f1 = Math.max(L.ROSTER.lo, Math.min(L.ROSTER.hi, Math.pow(mean / ref, L.ROSTER.exp)));
+        const g = sc.kitRaw * (f1 - f0); if (g < 0.5) return;
+        (by[id] = by[id] || []).push({ i, label: t.label || null, gain: Math.round(g), team: ids }); }); });
+    return Object.entries(by).map(([id, ts]) => { ts.sort((a, b) => b.gain - a.gain);
+      return { id, gain: ts.slice(0, 3).reduce((s, x) => s + x.gain, 0), best: ts[0].gain, teams: ts, pow: L.charPow(id), ref, build: L.buildOf(id) }; })
+      .sort((a, b) => b.gain - a.gain || b.teams.length - a.teams.length).slice(0, k || 20);
+  };
+  // v58 teams with a strong kit that are held back by power: gain if every member were at the core power (f → 1).
+  // -> [{i, team, label, kit, f, score, pow, gain, unbuilt:[ids below 40% of core]}] biggest gain first
+  L.teamsToBuild = (teams, lens, k) => { const ref = L.rosterRef(); const out = [];
+    (teams || []).forEach((t, i) => { const ids = (t.team || t).filter(Boolean); if (ids.length < 5 || !ids.every(id => D.byId[id])) return;
+      const sc = L.teamScore(ids, lens || 'own'); if (sc.f >= 1 || sc.kitRaw <= 0) return;
+      out.push({ i, team: ids, label: t.label || null, kit: sc.kit, f: sc.f, score: sc.score, pow: sc.rf.pow, gain: Math.round(sc.kitRaw * (1 - sc.f)), unbuilt: ids.filter(id => L.charPow(id) < 0.4 * ref) }); });
+    return out.sort((a, b) => b.gain - a.gain).slice(0, k || 10); };
   L.teamScore = function (team, lens, opts) {
     const lines = L.teamLines(team, lens);
     const s = L.summary(lines);
@@ -533,8 +596,11 @@
     const cnt = {}; team.filter(Boolean).forEach(id => (D.byId[id] ? D.byId[id].tr : []).forEach(t => { if ((D.traits[t] || {}).cat === 'Traits') cnt[t] = (cnt[t] || 0) + 1; }));
     const cohesion = Object.values(cnt).reduce((t, n) => t + Math.max(0, n - 1), 0);
     const parts = { lines: 0.25 * s.active + 0.1 * s.enemy, links: linkPts, roles: 2 * covered, cohesion: 1.5 * cohesion, dormant: -1.5 * s.dormant, conflicts: W.conflict * conflicts };
-    const score = parts.lines + parts.links + parts.roles + parts.cohesion + parts.dormant + parts.conflicts;
-    return { score: Math.round(score), s, links: links.length, conflicts, covered, capTotal: cov.length, cohesion, parts };
+    const kit = parts.lines + parts.links + parts.roles + parts.cohesion + parts.dormant + parts.conflicts;
+    // v58: at your roster ranks the kit score is scaled by how built the members are (L.rosterFactor); max kits = kit only
+    const rf = lens === 'own' && L.ROSTER.on && !(opts && opts.kitOnly) ? L.rosterFactor(team) : null;
+    const f = rf ? rf.f : 1;
+    return { score: Math.round(kit * f), kit: Math.round(kit), kitRaw: kit, f, rf, s, links: links.length, conflicts, covered, capTotal: cov.length, cohesion, parts };
   };
   L.missingPiece = function (team, lens, opts) {
     const slots = team.slice(); const free = slots.indexOf(null) >= 0 ? slots.indexOf(null) : slots.findIndex(x => !x);
@@ -973,8 +1039,8 @@
   // mode 'score' = full team score; 'synergy' = interactions only: link points (unlock 4, setup 3, feed 3, scale 2,
   // targeted buffs 2+, generic buffs 0.5) + shared team traits − dormant lines − conflicts (no credit for raw line count/roles)
   L.POOL_MAX = 30;
-  L.synergyVal = sc => Math.round(10 * (sc.parts.links + sc.parts.cohesion + sc.parts.dormant + sc.parts.conflicts)) / 10;
-  const poolVal = (team, lens, mode, w) => { const sc = L.teamScore(team, lens, mode === 'synergy' && w ? { w } : undefined); return { sc, v: mode === 'synergy' ? L.synergyVal(sc) : Math.round(10 * (sc.parts.lines + sc.parts.links + sc.parts.roles + sc.parts.cohesion + sc.parts.dormant + sc.parts.conflicts)) / 10 }; };
+  L.synergyVal = sc => Math.round(10 * (sc.parts.links + sc.parts.cohesion + sc.parts.dormant + sc.parts.conflicts) * (sc.f || 1)) / 10;
+  const poolVal = (team, lens, mode, w) => { const sc = L.teamScore(team, lens, mode === 'synergy' && w ? { w } : undefined); return { sc, v: mode === 'synergy' ? L.synergyVal(sc) : Math.round(10 * sc.kitRaw * (sc.f || 1)) / 10 }; };
   const pad = t => { const o = t.slice(0, 5); while (o.length < 5) o.push(null); return o; };
   const combos = (arr, k) => { const out = []; const rec = (st, cur) => { if (cur.length === k) { out.push(cur.slice()); return; } for (let i = st; i <= arr.length - (k - cur.length); i++) { cur.push(arr[i]); rec(i + 1, cur); cur.pop(); } }; rec(0, []); return out; };
   const nCk = (n, k) => { if (k < 0 || k > n) return 0; let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return Math.round(r); };
