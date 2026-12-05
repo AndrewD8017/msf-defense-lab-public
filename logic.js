@@ -2458,5 +2458,177 @@
     return { good: g, bad };
   };
 
+  // ================================================================== v61 focus: my half of the Medbay + my war attacks
+  // Assumptions (labelled in the app): attackers see your first 4 squads (placement order); reinforcements are characters,
+  // a full second wave of up to 5 behind one squad; one defensive combat mod per squad.
+  L.WAR.visible = 4; L.WAR.reinfPerSquad = 5;
+  const ownedId = id => !!(id && D.byId[id] && D.byId[id].owned);
+  // rules that reach my room: its own [ROOM]/[ADJACENT] rule, the [ADJACENT] rules of the rooms next to it, [GLOBAL] rules
+  L.myRoomRules = (room, neighbors, destroyed) => { const X = new Set(destroyed || []), nb = new Set(neighbors || []), out = [];
+    Object.entries(L.WAR.rooms).forEach(([rid, R]) => { if (!R.rule || X.has(rid)) return;
+      R.rule.forEach(ru => { const hit = ru.sc === 'global' || (rid === room && ru.sc !== 'global') || (ru.sc === 'adj' && nb.has(rid));
+        if (hit) out.push(Object.assign({ from: rid }, ru)); }); });
+    return out; };
+  L.defaultNeighbors = (kind, room) => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.heli, i = Lo.arr.indexOf(room); return i < 0 ? [] : L.warGrid(kind).adj(i).map(j => Lo.arr[j]); };
+  L.defaultFloor = (kind, room) => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.heli, i = Lo.arr.indexOf(room); return i < 0 ? 0 : L.warGrid(kind).floorOf(i); };
+  // where each character is used: defense squads (first `slots`), reinforcements, attack teams
+  L.usage = (plan, slots, reinf, atk) => { const m = new Map(), add = (id, u) => { if (!id) return; if (!m.has(id)) m.set(id, []); m.get(id).push(u); };
+    (plan || []).slice(0, slots).forEach((t, i) => (t || []).forEach(id => add(id, { k: 'def', i })));
+    Object.entries(reinf || {}).forEach(([i, ids]) => { if (+i < slots) (ids || []).forEach(id => add(id, { k: 'rf', i: +i })); });
+    (atk || []).forEach((t, i) => (t || []).forEach(id => add(id, { k: 'atk', i })));
+    return m; };
+  L.defenseIds = (plan, slots, reinf) => { const o = []; (plan || []).slice(0, slots).forEach(t => (t || []).forEach(id => id && o.push(id)));
+    Object.entries(reinf || {}).forEach(([i, ids]) => { if (+i < slots) (ids || []).forEach(id => id && o.push(id)); }); return o; };
+  // things to fix on my defense: duplicates, empty / short squads, offense kits, unowned, unused mods / reinforcement places
+  L.defenseIssues = st => { const { plan, slots, reinf, assign, tech } = st; const T = L.warTech(tech), out = [];
+    const seen = new Map(); L.defenseIds(plan, slots, reinf).forEach(id => seen.set(id, (seen.get(id) || 0) + 1));
+    const dup = [...seen].filter(([, n]) => n > 1).map(([id]) => id); if (dup.length) out.push({ k: 'dup', sev: 2, ids: dup, t: dup.length + ' character' + (dup.length > 1 ? 's are' : ' is') + ' placed twice' });
+    const sq = (plan || []).slice(0, slots); const empty = slots - sq.filter(t => (t || []).some(Boolean)).length;
+    if (empty > 0) out.push({ k: 'empty', sev: 1, n: empty, t: empty + ' empty squad slot' + (empty > 1 ? 's' : '') });
+    const short = sq.map((t, i) => ({ i, n: (t || []).filter(Boolean).length })).filter(x => x.n && x.n < 5); if (short.length) out.push({ k: 'short', sev: 1, idx: short.map(x => x.i), t: short.length + ' squad' + (short.length > 1 ? 's' : '') + ' under 5 characters' });
+    const off = sq.map((t, i) => ({ i, t })).filter(x => (x.t || []).filter(Boolean).length >= 3 && L.teamLean(x.t).lean === 'offense'); if (off.length) out.push({ k: 'offense', sev: 1, idx: off.map(x => x.i), t: off.length + ' offense kit' + (off.length > 1 ? 's' : '') + ' on defense' });
+    const un = [...seen.keys()].filter(id => !ownedId(id)); if (un.length) out.push({ k: 'unowned', sev: 2, ids: un, t: un.length + ' character' + (un.length > 1 ? 's' : '') + ' you don’t own' });
+    const mods = T.defMods.filter(m => !(assign && assign[m.k] != null && assign[m.k] < slots && (plan[assign[m.k]] || []).some(Boolean))); if (mods.length) out.push({ k: 'mods', sev: 0, n: mods.length, t: mods.length + ' combat mod' + (mods.length > 1 ? 's' : '') + ' not on a squad' });
+    const rUsed = Object.entries(reinf || {}).filter(([i]) => +i < slots).reduce((t, [, a]) => t + (a || []).filter(Boolean).length, 0); if (T.reinf > rUsed) out.push({ k: 'reinf', sev: 0, n: T.reinf - rUsed, t: (T.reinf - rUsed) + ' reinforcement place' + (T.reinf - rUsed > 1 ? 's' : '') + ' free' });
+    return out; };
+  // ---- recommendation: defense first. Offensive kits (clearly WAR OFFENSE) are kept for attack; the best defense scores
+  // (team score × small season boost for this season's defense traits) fill the squads, then whole reinforcement teams.
+  // Candidates: your saved squads + the best build of every team trait (rebuilt without used characters when they collide).
+  L.seasonBoost = team => { const ids = (team || []).filter(Boolean); if (!ids.length) return 0; let t = 0;
+    ids.forEach(id => { t += L.WAR.globalDef.filter(g => g.stat && g.traits.some(tr => L.hasTrait(id, tr))).reduce((a, g) => a + g.stat, 0); }); return t / ids.length; };
+  L.defValue = team => { const sc = L.teamScore(team, 'own').score; return Math.round(sc * (1 + 0.5 * L.seasonBoost(team) / 100)); };
+  L.recommendDefense = opts => {
+    opts = opts || {}; const slots = opts.slots || 10, nReinfTeams = Math.floor((opts.reinfCap || 0) / L.WAR.reinfPerSquad), want = slots + nReinfTeams;
+    const t0 = Date.now(); const norm = t => (t || []).filter(ownedId);
+    const cand = [], seen = new Set(), push = (t, src, trait) => { const ids = norm(t); if (ids.length !== 5) return null; const k = L.teamKey(ids); if (seen.has(k)) return null; seen.add(k);
+      const c = { t: ids, key: k, src, trait, lean: L.teamLean(ids) }; cand.push(c); return c; };
+    (opts.keep || []).forEach(t => push(t, 'keep'));
+    (opts.saved || []).forEach(t => push(t, 'saved')); (opts.atk || []).forEach(t => push(t, 'attack'));
+    const builds = L.traitTeamList('own').map(tt => { const b = L.bestTraitTeam(tt, 'own', 2); return b && b.team.filter(Boolean).length === 5 ? { b, tt } : null; }).filter(Boolean);
+    builds.forEach(({ b, tt }) => push(b.team, 'trait', tt.id));
+    const keepKeys = new Set((opts.keep || []).map(t => L.teamKey(norm(t))));
+    // 1) offense kits you actually run (saved squads / attack teams) stay on attack; trait builds with offense kits are only
+    //    left out of defense (kept squads are never taken)
+    const used = new Set(), offense = [];
+    (opts.keep || []).forEach(t => norm(t).forEach(id => used.add(id)));
+    cand.filter(c => c.lean.lean === 'offense' && !keepKeys.has(c.key) && c.src !== 'trait').sort((a, b) => b.lean.off - a.lean.off).forEach(c => { if (c.t.some(id => used.has(id))) return; c.t.forEach(id => used.add(id)); offense.push(c); });
+    const reserved = new Set(used); (opts.keep || []).forEach(t => norm(t).forEach(id => reserved.delete(id)));
+    // 2) lazy greedy over defense candidates
+    const picks = (opts.keep || []).map(t => norm(t)).filter(t => t.length).map(t => ({ t, v: L.defValue(t), src: 'keep', key: L.teamKey(t) }));
+    const q = cand.filter(c => c.lean.lean !== 'offense' && !keepKeys.has(c.key)).map(c => Object.assign(c, { v: L.defValue(c.t) }));
+    let rebuilds = 0;
+    while (picks.length < want && q.length) {
+      q.sort((a, b) => b.v - a.v); const c = q.shift();
+      if (!c.t.some(id => used.has(id))) { c.t.forEach(id => used.add(id)); picks.push(c); continue; }
+      if (c.src === 'trait' && rebuilds < 80) { rebuilds++; const tr = D.traits[c.trait]; const pool = (tr.m || []).filter(id => ownedId(id) && !used.has(id));
+        if (pool.length >= 5) { const b = L.bestTraitTeam({ id: c.trait, n: tr.n, pool }, 'own', 2); if (b && b.team.filter(Boolean).length === 5) { const ids = b.team.filter(Boolean), lean = L.teamLean(ids);
+          if (lean.lean !== 'offense') q.push({ t: ids, key: L.teamKey(ids), src: 'trait', trait: c.trait, lean, v: L.defValue(ids) }); } } }
+    }
+    const squads = picks.slice(0, slots), rteams = picks.slice(slots, want);
+    // 3) order: the first 4 (seen first) = your strongest: official hold % (Scopely war stats; kit estimate when unlisted)
+    //    blended with value, fewer hard counters breaking ties; the rest by value
+    const src = opts.src || {};
+    squads.forEach(c => { const cf = L.counterFlag ? L.counterFlag(c.t, src) : null; c.hard = cf ? cf.hard : 0; const h = L.holdRate ? L.holdRate(c.t) : null; c.hold = h ? h.rate : null; c.lean = c.lean || L.teamLean(c.t); c.score = L.teamScore(c.t, 'own').score; c.season = L.seasonBoost(c.t); });
+    const fk = c => (c.hold || 0) / 40 + c.v / 300; const byFront = squads.slice().sort((a, b) => fk(b) - fk(a) || a.hard - b.hard);
+    const front = byFront.slice(0, Math.min(L.WAR.visible, squads.length)), rest = squads.filter(c => !front.includes(c)).sort((a, b) => b.v - a.v);
+    const order = [...front, ...rest];
+    // 4) reinforcement teams behind the squads attackers see first
+    const reinf = {}; rteams.forEach((c, k) => { if (k < order.length) reinf[k] = c.t.slice(); });
+    // 5) combat mods
+    const mods = L.suggestMods(order.map(c => c.t), opts.tech || []);
+    return { squads: order, reinfTeams: rteams, reinf, offense, mods, ms: Date.now() - t0, rebuilds, pool: cand.length };
+  };
+  // ---- combat mods: one per squad; kit links where they exist (Bleed, dodge, Speed Bar), else the squads seen first
+  L.MOD_FIT = { 'def-bleed1': ['(?:Bleed)', 'cond', 'Bleed'], 'def-bleed3': ['(?:Bleed)', 'cond', 'Bleed'], 'def-evasive': ['(?:Evade|dodge)', 'any', 'dodging'], 'def-momentum': ['(?:Speed Bar)', 'any', 'Speed Bar'], 'def-final': ['(?:Speed Up|Speed Bar)', 'any', 'speed'] };
+  L.modFit = (mk, team) => { const f = L.MOD_FIT[mk]; if (!f) return 0; return (team || []).filter(id => id && L.kitMentions(id, f[0], f[1])).length; };
+  L.suggestMods = (squads, tech) => { const T = L.warTech(tech), mods = T.defMods.map(m => m.k), out = {}, taken = new Set();
+    const n = (squads || []).length; if (!n) return out;
+    const pw = (squads || []).map(t => (t || []).reduce((a, id) => a + (id ? L.charPow(id) : 0), 0));
+    const fixed = ['def-gambit', 'def-surge'];   // strongest general effects → the first squads attackers meet
+    const linked = mods.filter(k => L.MOD_FIT[k]).map(k => ({ k, best: squads.map((t, i) => ({ i, f: L.modFit(k, t) })).sort((a, b) => b.f - a.f || a.i - b.i) }));
+    fixed.filter(k => mods.includes(k)).forEach(k => { for (let i = 0; i < n; i++) if (!taken.has(i)) { out[k] = i; taken.add(i); break; } });
+    linked.sort((a, b) => b.best[0].f - a.best[0].f).forEach(({ k, best }) => { const b = best.find(x => !taken.has(x.i) && x.f >= 2) || null; if (b) { out[k] = b.i; taken.add(b.i); } });
+    mods.filter(k => out[k] == null).forEach(k => { const order = pw.map((p, i) => ({ i, p })).sort((a, b) => (a.i < L.WAR.visible ? 0 : 1) - (b.i < L.WAR.visible ? 0 : 1) || b.p - a.p);
+      const b = order.find(x => !taken.has(x.i)); if (b) { out[k] = b.i; taken.add(b.i); } });
+    return out; };
+  // ---- attack teams: ready / blocked / used. A character attacks once per war and can't attack if it defends.
+  L.attackStatus = (atk, usedKeys, defIds) => { const U = new Set(usedKeys || []), DEF = new Set(defIds || []);
+    const used = (atk || []).map(t => !!(t && t.some(Boolean) && U.has(L.teamKey(t))));
+    const spent = new Map(); (atk || []).forEach((t, i) => { if (used[i]) (t || []).forEach(id => { if (id && !spent.has(id)) spent.set(id, i); }); });
+    const holders = new Map(); (atk || []).forEach((t, i) => { if (used[i]) return; (t || []).forEach(id => { if (!id) return; if (!holders.has(id)) holders.set(id, []); holders.get(id).push(i); }); });
+    return (atk || []).map((t, i) => { const ids = (t || []).filter(Boolean); if (!ids.length) return { i, status: 'empty', ids };
+      if (used[i]) return { i, status: 'used', ids };
+      const onDef = ids.filter(id => DEF.has(id)), spentBy = ids.filter(id => spent.has(id)).map(id => ({ id, by: spent.get(id) })),
+        shared = ids.filter(id => (holders.get(id) || []).length > 1).map(id => ({ id, with: holders.get(id).filter(j => j !== i) })), unowned = ids.filter(id => !ownedId(id));
+      return { i, ids, status: onDef.length || spentBy.length || unowned.length ? 'blocked' : 'ready', onDef, spentBy, shared, unowned, short: ids.length < 5 }; }); };
+  // swap out characters a team can't use (defending, already attacked, not owned) and untangle characters shared by two
+  // unused teams (the team earlier in `order` keeps them). Subs: L.subFor (same traits, best team score), never a
+  // character used anywhere else. -> [{i, out, in, why}] plus unresolved [{i, out, why}]
+  L.fixAttackConflicts = (atk, usedKeys, defIds, order) => { const st = L.attackStatus(atk, usedKeys, defIds); const taken = new Set(defIds || []);
+    st.filter(s => s.status === 'used').forEach(s => s.ids.forEach(id => taken.add(id)));
+    const work = (atk || []).map(t => (t || []).slice()), changes = [], unresolved = [];
+    const ord = (order && order.length ? order : st.map(s => s.i)).filter(i => st[i] && st[i].status !== 'used' && st[i].status !== 'empty');
+    const allAtk = new Set(); work.forEach((t, i) => { if (st[i] && st[i].status !== 'used') t.forEach(id => id && allAtk.add(id)); });
+    // a team with 3+ unusable characters isn't patched (it would stop being that team): it's reported as 'mostly' instead
+    ord.forEach(i => { const t = work[i];
+      const bad = t.map((id, k) => ({ id, k, why: !id ? null : !ownedId(id) ? 'not owned' : taken.has(id) ? (st[i].onDef.includes(id) ? 'defending' : st[i].spentBy.some(x => x.id === id) ? 'already attacked' : 'in another team') : null })).filter(x => x.why);
+      if (bad.length >= 3) { unresolved.push({ i, out: null, ids: bad.map(x => x.id), why: bad.every(x => x.why === 'defending') ? 'mostly defending' : 'mostly unavailable' }); return; }
+      // auto-sub only like-for-like: the team must still match an attack entry it matched before (or matched none)
+      const listed = C ? C.atts.some(a => { const m = L.matchSpec(a.spec, t); return m && m.full; }) : false;
+      // and a member of the team's core trait (e.g. Heroes for Hire) is only replaced by another member of it
+      const bt = L.baseTeam(t), core = bt && bt.n >= 3 && D.traits[bt.base] ? bt.base : null;
+      bad.forEach(({ id, k, why }) => { const ex = [...taken, ...allAtk].filter(x => x !== id); const needCore = core && L.hasTrait(id, core);
+        const sub = L.subFor(t, id, 'own', ex, 8).find(x => x.keeps || (!listed && (!needCore || L.hasTrait(x.id, core))));
+        if (sub) { t[k] = sub.id; changes.push({ i, out: id, in: sub.id, why, keeps: !!sub.keeps }); allAtk.add(sub.id); } else unresolved.push({ i, out: id, why }); });
+      t.forEach(id => id && taken.add(id)); });
+    return { changes, unresolved, teams: work }; };
+  // ---- new attack teams from characters nobody uses: listed attack entries you can field, chosen so they cover enemy
+  // defenses your teams don't already beat (rating-weighted) and never share characters.
+  L.suggestAttackTeams = (exclude, src, k, covered0) => { if (!C) return []; const ex = new Set((exclude || []).filter(Boolean)), out = [], covered = new Map(covered0 || []);
+    const cands = C.atts.map((a, ai) => { const beats = {}; C.byAtt[ai].forEach(pi => { const p = C.pairs[pi]; if (!onSrc(p, src)) return; if (beats[p[0]] == null || beats[p[0]] < p[2]) beats[p[0]] = p[2]; });
+      return Object.keys(beats).length ? { ai, name: a.name, spec: a.spec, beats } : null; }).filter(Boolean);
+    const field = c => { const f = L.fieldAttack(c.spec, [...ex]); return f && f.ok && f.team.length === 5 ? f : null; };
+    const gain = c => Object.entries(c.beats).reduce((v, [di, r]) => { if (r < 0) return v; const prev = covered.get(+di); return v + (prev == null ? 1 + r : r > prev ? 0.3 * (r - prev) : 0); }, 0);
+    for (let n = 0; n < (k || 5); n++) { let best = null, bv = 0.5;
+      cands.forEach(c => { const g = gain(c); if (g <= bv) return; const f = field(c); if (!f) return; best = { c, f }; bv = g; });
+      if (!best) break; const { c, f } = best; out.push({ ai: c.ai, name: c.name, team: f.team.slice(), pow: f.pow, gain: Math.round(bv * 10) / 10, n: Object.values(c.beats).filter(r => r >= 0).length,
+        top: Object.entries(c.beats).filter(([, r]) => r >= 1).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([di, r]) => ({ def: C.defs[+di].name, r })) });
+      f.team.forEach(id => ex.add(id)); Object.entries(c.beats).forEach(([di, r]) => { if (r >= 0) covered.set(+di, Math.max(covered.has(+di) ? covered.get(+di) : -9, r)); }); }
+    return out; };
+  // what each attack team already beats (for the gap fill above): Map di -> best rating
+  L.coverageOf = board => { const m = new Map(); ((board && board.targets) || []).forEach(t => m.set(t.di, t.best)); return m; };
+  // ---- counter finder for one enemy defense (counter-list index di): your ready teams that beat it, teams you could
+  // field from free characters, listed counters you can't field. enemyPow (as shown in war) + Exhausted stacks -> power check.
+  L.counterFinder = (di, atk, status, freeEx, src, enemyPow, exh) => { if (!C || C.defs[di] == null) return null;
+    const eff = enemyPow > 0 ? L.exhaustedPow(enemyPow, exh || 0) : null; const rows = {};
+    C.byDef[di].forEach(pi => { const p = C.pairs[pi]; if (!onSrc(p, src)) return; const ai = p[1]; if (!rows[ai] || rows[ai].r < p[2]) rows[ai] = { ai, r: p[2] }; });
+    const list = Object.values(rows).sort((a, b) => b.r - a.r); const ready = [], build = [], cant = [], seenT = new Set();
+    list.forEach(({ ai, r }) => { const a = C.atts[ai];
+      (atk || []).forEach((t, i) => { const s = status && status[i]; if (!s || s.status !== 'ready' || seenT.has(i)) return; const m = L.matchSpec(a.spec, t); if (m && m.full) { seenT.add(i);
+        const pow = L.lineupPower(t).pow, need = eff ? L.punchNeed(r, eff) : null; ready.push({ i, r, as: a.name, pow, need, ok: need == null ? null : pow >= need }); } });
+      const f = L.fieldAttack(a.spec, freeEx || []); if (f && f.ok && f.team.length === 5) { const need = eff ? L.punchNeed(r, eff) : null; build.push({ ai, name: a.name, r, team: f.team.slice(), pow: f.pow, need, ok: need == null ? null : f.pow >= need }); }
+      else cant.push({ ai, name: a.name, r, missing: f ? f.missing : [] }); });
+    ready.sort((a, b) => b.r - a.r || (b.ok === true) - (a.ok === true) || b.pow - a.pow);
+    const bk = new Set(); const build2 = build.filter(b => { const k = L.teamKey(b.team); if (bk.has(k)) return false; bk.add(k); return true; }).slice(0, 6);
+    return { di, def: C.defs[di].name, base: L.defBase(di).name, eff, ready, build: build2, cant: cant.slice(0, 6), hold: L.specHold(C.defs[di].spec) }; };
+  L.defSearch = (q, k) => { if (!C) return []; q = (q || '').trim().toLowerCase(); if (!q) return [];
+    const items = C.defs.map((d, di) => ({ di, name: d.name, base: L.defBase(di).name })).filter(x => !/^\s*$/.test(x.name));
+    const sc = x => { const n = x.name.toLowerCase(), b = (x.base || '').toLowerCase(); return n.startsWith(q) ? 3 : n.includes(q) ? 2 : b.includes(q) ? 1 : L.sMatch(q, x.name) >= 0 ? 0.5 : -1; };
+    // characters: defenses that need this character
+    const cm = D.chars.filter(c => c.n.toLowerCase().includes(q)).map(c => c.id).slice(0, 5);
+    const byChar = cm.length ? C.defs.map((d, di) => ({ di, name: d.name, base: L.defBase(di).name, byc: true })).filter(x => (C.defs[x.di].spec.c || []).some(id => cm.includes(id))) : [];
+    const out = items.map(x => ({ x, s: sc(x) })).filter(y => y.s >= 0).sort((a, b) => b.s - a.s || a.x.name.length - b.x.name.length).map(y => y.x);
+    const ids = new Set(out.map(x => x.di)); byChar.forEach(x => { if (!ids.has(x.di)) { out.push(x); ids.add(x.di); } });
+    return out.slice(0, k || 12); };
+
+  // best listed defense entry for an enemy lineup you typed (fully matched, most specific)
+  L.defMatch = lineup => { if (!C) return null; const ids = (lineup || []).filter(Boolean); if (ids.length < 3) return null; let best = null, bs = -1;
+    C.defs.forEach((d, di) => { const m = L.matchSpec(d.spec, ids); if (!m || !m.full) return; const z = specSize(d.spec); if (z > bs) { bs = z; best = di; } }); return best; };
+  // kit read for any enemy lineup: each ready team as the attacker (max kits, war-offense lines). risk = defense risk;
+  // high = the kit read favors your attack. -> [{i, risk, label}] best first
+  L.kitRead = (enemy, atk, status) => { const e = (enemy || []).filter(Boolean); if (e.length < 3) return [];
+    return (atk || []).map((t, i) => { const s = status && status[i]; if (!s || s.status !== 'ready') return null; const m = L.matchup(pad5(e), pad5(t), 'max'); const v = L.verdict(m);
+      return { i, risk: Math.round(v.risk * 10) / 10, label: v.risk >= L.VERDICT_CUT[1] ? 'kit favors you' : v.risk >= L.VERDICT_CUT[0] ? 'close' : 'kit favors them' }; }).filter(Boolean).sort((a, b) => b.risk - a.risk); };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = L; else root.L = L;
 })(typeof window !== 'undefined' ? window : globalThis);
