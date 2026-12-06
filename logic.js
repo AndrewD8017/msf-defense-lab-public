@@ -2525,7 +2525,7 @@
     (opts.saved || []).forEach(t => push(t, 'saved')); (opts.atk || []).forEach(t => push(t, 'attack'));
     // real teams only: no promotion pseudo-trait, and the build must have 3+ of one team (not a mixed bag)
     // v64: a real team = 3+ of one NARROW team (umbrella groups like Spider-Verse / Avenger / X-Men don't count)
-    const realTeam = ids => { const b = L.baseTeam(ids); return !b.umb && b.n >= 3; };
+    const realTeam = ids => { const b = L.baseTeam(ids); if (!b.umb && b.n >= 3) return true; const DRx = refs().defRef || 0; return ids.filter(id => plugTier(id) && L.charPow(id) >= 0.7 * DRx).length >= 4; };
     const U = L.umbrellas(), pw = id => L.charPow(id);
     // per team: the kit-first build plus the highest-power whole teams (top 5 by power, and the 6th/7th swapped in)
     const DR = L.defRef(), strong = D.chars.filter(c => c.owned && !offC.has(c.id)).map(c => c.id).sort((x, y) => pw(y) - pw(x)).slice(0, 40);
@@ -2543,11 +2543,20 @@
     //    left out of defense (kept squads are never taken)
     const used = new Set(), offense = [];
     (opts.keep || []).forEach(t => norm(t).forEach(id => used.add(id)));
+    // v66 live plan: characters you already placed (partial squads, reinforcements) are never taken
+    (opts.exclude || []).forEach(id => used.add(id));
     cand.filter(c => c.lean.lean === 'offense' && !keepKeys.has(c.key) && c.src !== 'trait').sort((a, b) => b.lean.off - a.lean.off).forEach(c => { if (c.t.some(id => used.has(id))) return; c.t.forEach(id => used.add(id)); offense.push(c); });
     const reserved = new Set(used); (opts.keep || []).forEach(t => norm(t).forEach(id => reserved.delete(id)));
     // v64: team builds after the attack reservation, so a team missing one attack-kept member is offered as its 4+1
     const ttl = L.traitTeamList('own', [...offC]).filter(tt => !/PROMOTION/.test(tt.id) && !U.has(tt.id));
     ttl.forEach(tt => { buildsFor(tt).forEach(t => push(t, 'trait', tt.id)); if (tt.pool.some(id => used.has(id))) buildsFor(tt, used, true).forEach(t => push(t, 'trait', tt.id)); });
+    // v66 plugs: every team's strongest four + each of your built defensive plugs (Savage Land + Blue Marvel…), and squads of
+    // plugs alone (community-listed: Odin + Knull + Super Skrull + …) — the whole-defense search decides where each plug counts most
+    const plugIds = D.chars.filter(c => c.owned && plugTier(c.id) && !offC.has(c.id) && !used.has(c.id) && L.charPow(c.id) >= 0.7 * DR).map(c => c.id).sort((x, y) => pw(y) - pw(x)).slice(0, 10);
+    ttl.forEach(tt => { const pool = (tt.pool || []).filter(id => !offC.has(id) && !used.has(id)); const core = pool.slice().sort((x, y) => pw(y) - pw(x)).slice(0, 4);
+      if (core.length < 4 || core.reduce((t, id) => t + pw(id), 0) / 4 < 0.55 * DR) return;
+      plugIds.filter(id => !core.includes(id) && !pool.includes(id)).map(id => ({ id, v: L.teamStrength([...core, id], vo).v })).sort((a, b) => b.v - a.v).slice(0, 2).forEach(x => push([...core, x.id], 'trait', tt.id)); });
+    if (plugIds.length >= 5) { push(plugIds.slice(0, 5), 'plugs'); if (plugIds[5]) for (let k = 0; k < 5; k++) push(plugIds.slice(0, 6).filter((x, j) => j !== k), 'plugs'); }
     // 2) lazy greedy over defense candidates
     const picks = (opts.keep || []).map(t => norm(t)).filter(t => t.length).map(t => ({ t, v: L.defValue(t, vo), src: 'keep', key: L.teamKey(t) }));
     // offense characters never go on defense (v62): saved squads with one are left out; trait builds are made without them
@@ -2716,7 +2725,9 @@
     const deb = L.isDebuffer(id); const fr = deb && R.focus ? Math.max(0.6, Math.min(1, ((ro.st || {}).focus || 0) / R.focus)) : 1; const ff = Math.pow(fr, 0.7);
     // v64 low power for YOUR defense: well under the middle of your best 80 defenders (older base-stat tier or under-built)
     const ab = R.defRef && p < 0.55 * R.defRef ? Math.pow(Math.max(0.05, p / (0.55 * R.defRef)), 0.5) : 1;
-    return { e: lv * gr * wl * ff * ab, lv, gr, wl, ff, ab, deb, lvl: ro.lvl || 0, gear: ro.gear || 0, pow: p }; };
+    // v66 ISO-8: under purple 3 the class bonuses (+100% Damage, +125% Health at orange) are far smaller — flag + weigh it
+    const ir = ro.iso ? L.isoRank(id) : 0; const iso = !ro.lvl ? 1 : ir >= 14 ? 1 : ir >= 11 ? 0.96 : ir >= 6 ? 0.9 : 0.85;
+    return { e: lv * gr * wl * ff * ab * iso, lv, gr, wl, ff, ab, iso, ir, deb, lvl: ro.lvl || 0, gear: ro.gear || 0, pow: p }; };
   // v64 cohesion: a whole team (5/5) or a listed lineup plays as designed; a 4+1 is normal when the +1's kit links to the
   // core; anything looser needs to earn its slot. Returns the factor and why each outsider is there.
   L.teamCohesion = (team, cf) => { const ids = (team || []).filter(Boolean); const bt = L.baseTeam(ids); const n = bt.umb ? 0 : bt.n; const rec = !!cf;
@@ -2727,10 +2738,17 @@
       if (k.kind === 'setup' || k.kind === 'feed' || k.kind === 'scale') return true; if (k.kind !== 'unlock') return false;
       const m = /counts for (.+)$/.exec(k.label || ''); if (!m) return true; const tr = Object.values(D.traits).find(x => x.n === m[1]); return !tr || tr.cat === 'Traits'; });
     const cm = core.map(id => L.charPow(id)).sort((a, b) => a - b), cmed = cm.length ? cm[Math.floor(cm.length / 2)] : 0;
+    const DR0 = refs().defRef || 0;
     const extras = bt.extra.map(id => { const k = links.filter(l => (l.from === id && core.includes(l.to)) || (l.to === id && core.includes(l.from))).length;
-      return { id, links: k, why: k >= 2 ? 'kit' : L.charPow(id) >= 1.15 * cmed ? 'power' : '' }; });
-    const kitAll = extras.every(x => x.why === 'kit');
-    const f = n === 4 ? (rec || kitAll ? 1 : 0.96) : n === 3 ? (rec && kitAll ? 0.95 : rec || kitAll ? 0.9 : 0.85) : 0.75;
+      const pt = plugTier(id), plug = pt && L.charPow(id) >= 0.7 * DR0;
+      return { id, links: k, tier: plug ? pt : null, pair: plug && (L.PLUGS[id].pairs || []).includes(bt.base), proven: plug && (L.PLUGS[id].proven || []).includes(bt.base), why: plug ? 'plug' : k >= 2 ? 'kit' : L.charPow(id) >= 1.15 * cmed ? 'power' : '' }; });
+    const kitAll = extras.every(x => x.why === 'kit'), okAll = extras.every(x => x.why === 'kit' || x.why === 'plug');
+    // v66 plugs: a prized standalone defender (Blue Marvel, Mephisto, Professor X…) is how top defenses are built (Savage Land
+    // + Blue Marvel, Sym6 + Professor X) — it earns its slot plus a bonus for what power and kit links don't capture
+    const bon = extras.reduce((t, x) => t * (x.why === 'plug' ? L.PLUG_BONUS[x.tier] * (x.proven ? 1.05 : x.pair ? 1.02 : 1) : 1), 1);
+    if (n < 3) { const np = ids.filter(id => plugTier(id) && L.charPow(id) >= 0.7 * DR0).length;
+      if (np >= 4) return { f: 0.95, n, kind: 'plugs', rec, base: bt, extras: ids.map(id => ({ id, links: 0, tier: plugTier(id), why: plugTier(id) ? 'plug' : '' })) }; }
+    const f = (n === 4 ? (rec || okAll ? 1 : 0.96) : n === 3 ? (okAll ? (rec ? 0.97 : 0.94) : rec && kitAll ? 0.95 : rec || kitAll ? 0.9 : 0.85) : 0.75) * bon;
     return { f, n, kind: n === 4 ? '4+1' : 'mix', rec, base: bt, extras }; };
   L.teamStrength = (team, opts) => { opts = opts || {}; const ids = (team || []).filter(Boolean); if (!ids.length) return { v: 0, wpow: 0, kitF: 0, buildF: 0, hard: 0, ctrF: 1, offIds: [], built: 0, weak: [] };
     const wd = L.warDefense(ids, { floorPct: opts.floorPct != null ? opts.floorPct : 15 }); const ts = L.teamScore(ids, 'own');
@@ -2741,7 +2759,7 @@
     const bl = ids.map(id => { const b = L.buildOf(id); return b ? b.pct / 100 : 0; }); const built = bl.reduce((a, b) => a + b, 0) / ids.length;
     const cf = opts.src && C && ids.length >= 3 ? L.counterFlag(ids, opts.src) : null; const hard = cf ? cf.hard : 0; const ctrF = 1 - 0.025 * Math.min(hard, 6);
     const coh = L.teamCohesion(ids, cf); const v = effPow / 1e6 * kitF * ctrF * coh.f;
-    const weak = ef.filter(m => m.e < 0.8 || m.ab < 1).map(m => ({ id: m.id, e: Math.round(m.e * 100) / 100, low: m.ab < 1, why: [m.lv < 0.97 ? 'level ' + m.lvl : '', m.gr < 1 ? 'gear ' + m.gear : '', m.ab < 1 ? 'low power for your defense (' + (m.pow / 1e6).toFixed(2) + 'M)' : m.wl < 1 ? 'far weaker than the others' : '', m.ff < 0.97 ? 'low focus for a debuffer' : ''].filter(Boolean).join(', ') }));
+    const weak = ef.filter(m => m.e < 0.8 || m.ab < 1 || m.iso < 1).map(m => ({ id: m.id, e: Math.round(m.e * 100) / 100, low: m.ab < 1, isoLow: m.iso < 1, why: [m.iso < 1 ? 'ISO low (' + L.isoLabel(m.id) + ')' : '', m.lv < 0.97 ? 'level ' + m.lvl : '', m.gr < 1 ? 'gear ' + m.gear : '', m.ab < 1 ? 'low power for your defense (' + (m.pow / 1e6).toFixed(2) + 'M)' : m.wl < 1 ? 'far weaker than the others' : '', m.ff < 0.97 ? 'low focus for a debuffer' : ''].filter(Boolean).join(', ') }));
     return { v: Math.round(v * 100) / 100, wpow: wd.wpow, pow: wd.pow, effPow, kit: ts.kit, kitF: Math.round(kitF * 100) / 100, buildF: Math.round(buildF * 100) / 100, built: Math.round(built * 100), hard, ctrF, coh, cohF: coh.f, offIds: ids.filter(L.isOffenseChar), weak }; };
   // ranked character list for one open slot of a DEFENSE team: strength of the team with each candidate (your power,
   // build, kit fit); offense characters last and flagged. exclude = characters already placed elsewhere on defense.
@@ -2776,5 +2794,125 @@
       .sort((a, b) => b.best - a.best || b.nTeams - a.nTeams || a.name.localeCompare(b.name));
     return { list, uncovered: [...unc.values()].filter(u => !groups.has(u.base)).sort((a, b) => a.name.localeCompare(b.name)), nTargets: list.reduce((t, g) => t + g.vars.length, 0) }; };
 
+  // ======================================================================= v66
+  // ---- standalone plugs: characters without a full team who are prized on war defense (plus offense-only ones).
+  // Evidence (2026): Allspark/MSF Discord war study Nov 6–Dec 6 (D3 + first D4 war), Scopely getWarMeta top-1000
+  // defenses (Nov 19: lineups/battles where the character sits OUTSIDE the base team), Marvel Church + MSFWAR counter
+  // lists (defenses that name the plug), PocketGamer tier list (Oct 2026), and each kit's own War/Defense lines.
+  // tier S = hardest to beat / most prized, A = strong plug, B = situational. side 'off' = keep for attack.
+  L.PLUGS = {
+    BlueMarvel: { tier: 'S', role: 'Retargeting burst + self-sustain', why: 'On defense his basic hits the enemy with the highest Max Health and his special the one with the least Speed Bar (both ignore Taunt and Stealth), his ultimate hits every enemy, he attacks any enemy that becomes Empowered, and he spawns with Defense Up, a 30% Barrier and no Stun until his first turn.', pairs: ['SavageLand', 'Brimstone', 'ShadowConclave', 'AbsoluteAForce', 'FantasticFourMCU', 'Astral'], proven: ['SavageLand'], ev: ['Allspark: Savage Land + Blue Marvel held 6+ hours in D3 and was the pairing a top counter-caller had no answer for; seen again on the D4 opponent (Nov 24, Dec 3–4)', 'Most-fought plug in Scopely’s top-1000 war defenses (58 lineups, ~27k battles)', 'PocketGamer S+ (Oct 2026)'], vs: 'Secret Warriors were suggested (Giggles, D4) but not confirmed as a win' },
+    Annihilus: { tier: 'S', role: 'Universal plug', why: 'The plug top players put on Savage Land, Timeless Eternals and Symbiote Six; a well-built one needs sacrifices to clear.', pairs: ['SavageLand', 'TimelessEternal', 'SymbioteSix'], proven: ['SavageLand', 'TimelessEternal', 'SymbioteSix'], ev: ['Allspark D4: Savage Land + Annihilus took four sacrifices (Giggles, Dec 4)', 'Marvel Church mod: TE + Annihilus with momentum “might be unbeatable without sacs” (Nov 26)', '“Anni still worth it on defense” (manfettywap, Nov 26)', 'PocketGamer: currently the strongest character (Oct 2026)'], note: 'A small (“baby”) Annihilus is beatable — DESTROYER, Nov 26' },
+    Mephisto: { tier: 'S', role: 'No revives + team survival', why: 'While he lives nobody can be revived; allies get +20% Max Health and Stealth + Deathproof when they drop under 20% Health; his special taunts and Defense-Ups the team, his ultimate adds a Barrier on every turn, and Exposed enemies can’t fill Speed Bar.', pairs: ['Gamma', 'HiveMind', 'Cabal', 'AbsoluteAForce', 'Accursed', 'Orchis', 'AlphaFlight', 'Astral'], ev: ['64 lineups / ~24k battles as a plug in Scopely’s top-1000 defenses', '33 community counter-list defenses name him (Gamma + Mephisto, Hive-Mind + Knull + Mephisto, Cabal + Mephisto + Ultimus…)', 'Absolute A-Force beats most defenses except Mephisto/Odin combinations (theriagames)'] },
+    Xavier: { tier: 'S', role: 'Lockdown', why: 'Enemies can’t assist or gain Taunt, Speed Up or Defense Up, Speed Bar only fills by normal means, he Mind-Controls an enemy into hitting their own top damage dealer, and Barriers his allies.', pairs: ['SymbioteSix', 'FantasticFourMCU', 'Annihilator', 'AbsoluteAForce', 'AmazingAvenger'], proven: ['SymbioteSix'], ev: ['Allspark: Sym6 + Professor X set as a defense (nandos123, Nov 11)', '32 lineups / ~23k battles as a plug in Scopely’s top-1000', '23 community counter-list defenses', 'PocketGamer S+'] },
+    SuperSkrull: { tier: 'S', role: 'Exposed engine + team health', why: 'Allies gain +25% Max Health; he heals and speeds up whenever enemies gain buffs or allies take debuffs; his ultimate flips enemy Defense Up and Heal Blocks everyone, and Exposed stops Safeguard, Deflect and Evade.', pairs: ['AbsoluteAForce', 'AlphaFlight'], ev: ['Most-used plug by lineup count in Scopely’s top-1000 (68 lineups, ~21k battles)', '27 community counter-list defenses', 'theriagames: versatile plug-and-play, strongest with 2+ heroes and 2+ villains'] },
+    Odin: { tier: 'S', role: 'Assist engine, can’t be debuffed', why: 'Assists on every ally turn, can’t gain new negative effects except Silence, can’t have Speed Bar reduced; his special heals everyone 50%, gives Immunity and clears Exhausted (not War Exhausted).', pairs: ['AbsoluteAForce', 'Annihilator', 'AlphaFlight', 'Knowhere', 'FantasticFourMCU', 'NewMutant'], ev: ['The most-named plug in the community counter lists (33 defenses)', '26 lineups as a plug in Scopely’s top-1000', 'Absolute A-Force loses to Mephisto/Odin combinations (theriagames)', 'PocketGamer S+'], note: 'Called a cheap counter into incomplete Retcons on attack (DESTROYER, Nov 12)' },
+    Knull: { tier: 'S', role: 'Assists + no Empower', why: 'Huge assist chance with villain and Symbiote allies, enemies can’t become Empowered, heals or Barriers per enemy with Darkness, his kills can’t be revived and he can’t be Stunned, Slowed or speed-reduced.', pairs: ['SymbioteSix', 'HiveMind', 'Annihilator', 'AbsoluteAForce'], ev: ['Allspark D4: “biggest Knull sim team I’ve seen” on an ~800M opponent (Dec 3)', '25 community counter-list defenses', 'PocketGamer S+'] },
+    Apocalypse: { tier: 'A', role: 'War accuracy + counters', why: 'In War all allies get +100% Accuracy and +20% Max Health, enemies can’t spawn with Safeguard, and he counterattacks more with villain allies.', pairs: ['Knowhere', 'Brimstone', 'NewAvenger', 'SecretDefender', 'FantasticFourMCU'], ev: ['Second most-fought plug in Scopely’s top-1000 (32 lineups, ~26k battles)', 'Marvel Church: Knowhere + Odin + Apocalypse'] },
+    Sentry: { tier: 'A', role: 'Speed lock + assists', why: 'Enemies can’t fill any Speed Bar before his first turn, he has +100% assist chance, flips debuffs to buffs at 50% Health and summons the Void on death.', pairs: [], ev: ['46 lineups as a plug in Scopely’s top-1000'] },
+    Ares: { tier: 'A', role: 'Strips enemy buffs (War)', why: 'In War he copies and clears every positive effect, Charged and Revive Once from all enemies right after spawn; non-Mythic enemies can’t gain Charged or Immunity.', pairs: ['AlphaFlight', 'HiveMind', 'Orchis', 'Annihilator'], ev: ['26 lineups as a plug in Scopely’s top-1000', '11 community counter-list defenses'] },
+    Dormammu: { tier: 'A', role: 'Revive Once for the team', why: 'At full Health he gives every ally Revive Once; his ultimate heals all allies 40% and debuffs every enemy.', pairs: ['AbsoluteAForce', 'TangledWeb'], ev: ['32 lineups as a plug in Scopely’s top-1000', '8 community counter-list defenses'] },
+    ThanosEndgame: { tier: 'A', role: 'No Immunity, Heal Block', why: 'Enemies can’t gain Immunity; Heal Block, Bleed and positive-effect shortening on his attacks.', pairs: ['Annihilator', 'Gorr', 'Astral'], ev: ['17 community counter-list defenses'] },
+    BlackKnight: { tier: 'A', role: 'Taunt tank, no revives', why: 'Spawns with Taunt and Immunity, punishes attackers and his kills can’t be revived.', pairs: ['AbsoluteAForce', 'Cabal', 'ImmortalXMen'], ev: ['14 community counter-list defenses'] },
+    Nightcrawler: { tier: 'B', role: 'Speed + Health for X-Men', why: 'Defense Up for all, Speed Bar for X-Men allies and the top non-X-Men damage dealer.', pairs: ['ImmortalXMen', 'FantasticFourMCU', 'NewMutant'], ev: ['31 lineups as a plug in Scopely’s top-1000', '12 community counter-list defenses'] },
+    EmmaFrost: { tier: 'B', role: 'War-defense Defense Up', why: 'On War defense, Defense Up to all mutant villain allies on spawn.', pairs: ['WinterGuard', 'FantasticFourMCU'], ev: ['14 lineups / ~8k battles in Scopely’s top-1000'] },
+    ShadowKing: { tier: 'B', role: 'Blind + spread (War)', why: 'In War his basic Blinds and his special spreads debuffs to adjacent enemies; enemies can’t gain Immunity before his turn.', pairs: ['AlphaFlight', 'Astral'], ev: ['8 lineups in Scopely’s top-1000'] },
+    Gladiator: { tier: 'B', role: 'Plug', why: '', pairs: [], ev: ['9 community counter-list defenses'] },
+    Gorr: { tier: 'B', role: 'Plug', why: '', pairs: [], ev: ['6 community counter-list defenses'] },
+    AmericaChavez: { tier: 'B', role: 'Plug', why: '', pairs: ['AlphaFlight', 'TangledWeb', 'Astral'], ev: ['12 lineups in Scopely’s top-1000'] },
+    // attack-only: kits written for War OFFENSE
+    Quasar: { tier: 'S', side: 'off', role: 'War-offense plug', why: 'On War Offense he flips Disrupted, applies Exposed, Slow and Offense Down to adjacent targets and clears enemy Battlefield Effects; allies can’t gain Exhausted.', ev: ['Allspark: Quasar with Winter Guard into Professor X / Symbiote Six (SeggsyJexy, Nov 27); “need Quasar” in the anti-Knull combo (Ashika, Nov 12)'] },
+    SilverSurferBreaker: { tier: 'A', side: 'off', role: 'Offense', why: 'Offense-lean kit.', ev: ['PocketGamer S+'] },
+    MagikBreaker: { tier: 'A', side: 'off', role: 'Offense', why: 'Offense-lean kit.', ev: ['Used in the Nightreavers + Magik + Destroyer one-shot into TE + Annihilus (Marvel Church, Nov 26)'] }
+  };
+  L.plugInfo = id => L.PLUGS[id] || null;
+  const plugTier = id => { const p = L.PLUGS[id]; return p && p.side !== 'off' ? p.tier : null; };
+  L.plugTier = plugTier;
+  L.PLUG_BONUS = { S: 1.07, A: 1.035, B: 1.0 };
+  // the plugs you own, ranked: tier, then how built they are against your defense middle
+  L.myPlugs = () => Object.keys(L.PLUGS).filter(id => D.byId[id]).map(id => { const c = D.byId[id], p = L.PLUGS[id]; const pw = c.owned ? L.charPow(id) : 0;
+    return { id, name: c.n, owned: !!c.owned, pow: pw, tier: p.tier, side: p.side || 'def', built: c.owned ? Math.round(100 * pw / (refs().defRef || 1)) : 0, iso: L.isoLabel(id), p }; })
+    .sort((a, b) => (a.side === 'off') - (b.side === 'off') || 'SAB'.indexOf(a.tier) - 'SAB'.indexOf(b.tier) || b.owned - a.owned || b.pow - a.pow);
+
+  // ---- ISO-8: rank + class advice (official Orange ISO-8 notes, Aug 27 2026: Striker +100% Dmg/+125% HP and cashes in
+  // Vulnerable; Fortifier Barrier each turn, clears Vulnerable when a Taunter is hit; Healer regen + 50% active healing;
+  // Skirmisher +150% Focus and every hit — counters and assists too — applies 2 Vulnerable; Raider +35% crit chance and
+  // bonus piercing hits). Allspark/Boilon’s Savage Land set: Sauron + Cyclops Skirmisher, Rogue/X-23/Ka-Zar Striker.
+  const ISO_T = { green: 0, blue: 1, purple: 2, orange: 3 };
+  L.isoRank = id => { const ro = (D.byId[id] || {}).ro; return ro && ro.iso ? (ISO_T[ro.isoc] || 0) * 5 + (ro.isol || 0) : 0; };
+  L.isoLabel = id => { const ro = (D.byId[id] || {}).ro; return ro && ro.iso ? ro.iso[0].toUpperCase() + ro.iso.slice(1) + ' · ' + ro.isoc + ' ' + (ro.isol || '') : 'no ISO-8'; };
+  L.ISO_LOW = 13; // below purple 3 = low for a defender at this level
+  L.ISO_KNOWN = { SavageLand: { cls: { Sauron: 'skirmisher', CyclopsMighty: 'skirmisher', Rogue: 'striker', X23: 'striker', Kazar: 'striker' }, src: 'SeggsyJexy [SCRB], Boilon’s Gaming Lounge, Nov 28 — raider for Sauron/Cyclops only at higher stars; skirmisher into Symbiote Six because Venom prevents crits' } };
+  const KIT = new Map();
+  const kitTxt = id => { if (KIT.has(id) && KIT.d === D) return KIT.get(id); if (KIT.d !== D) { KIT.clear(); KIT.d = D; }
+    const t = Object.values(D.abilities).filter(a => a.c === id).map(a => (a.S || []).map(x => x.t).join(' | ')).join(' || '); KIT.set(id, t); return t; };
+  const DEB = ['Defense Down', 'Offense Down', 'Ability Block', 'Stun', 'Trauma', 'Blind', 'Heal Block', 'Disrupted', 'Slow', 'Bleed', 'Vulnerable', 'Exposed', 'Silence'];
+  L.isoScores = id => { const c = D.byId[id] || {}, tr = c.tr || [], t = kitTxt(id);
+    const taunt = /\bgain[^|.]*\bTaunt\b/i.test(t) && !/cannot gain[^|.]*Taunt/i.test(t.replace(/Enemies cannot gain[^|.]*/gi, '')) ? 1 : 0;
+    const heal = /heal (?:self and )?all allies|most injured ally|heal [^|.]{0,40}allies/i.test(t) ? 1 : 0;
+    const deb = DEB.filter(e => new RegExp('apply[^|]*' + e, 'i').test(t)).length;
+    const ca = /chance to counterattack|counterattack chance|assist chance|assist now|gain assist/i.test(t) ? 1 : 0, crit = /crit/i.test(t) ? 1 : 0;
+    const role = r => tr.includes(r) ? 1 : 0, dmg = role('Blaster') || role('Brawler');
+    return { fortifier: 3 * taunt + 2 * role('Protector'), healer: 3 * heal + role('Support'), skirmisher: 2 * role('Controller') + Math.min(3, deb * 0.5) + ca,
+      striker: 1 + 2 * dmg, raider: 1.5 * dmg + crit, f: { taunt, heal, deb, ca, crit, dmg } }; };
+  const ISO_WHY = { fortifier: 'has Taunt / tank role — Fortifier Barriers every turn and, when a Taunter is hit, clears Vulnerable from the whole team', healer: 'heals allies — Healer adds Regeneration each turn and +50% active healing', skirmisher: 'debuffer / counterattacks or assists — Skirmisher’s +150% Focus lands debuffs and each hit applies 2 Vulnerable for your Strikers to cash in', striker: 'damage dealer — Striker’s +100% Damage and +125% Max Health is the biggest defensive stat line and bonus-attacks Vulnerable targets', raider: 'crit damage — Raider +35% crit chance and bonus piercing hits (weaker into crit-immune teams like Symbiotes)' };
+  // conservative: community sets win; otherwise your current class stays unless it clearly can't work (Healer with no ally
+  // healing, Fortifier with no Taunt on a non-Protector, no ISO at all) or the squad has Strikers/Healers but nobody applying
+  // Vulnerable for them to cash in. ISO under purple 3 is flagged as low.
+  L.isoAdvice = team => { const ids = (team || []).filter(Boolean); if (!ids.length) return [];
+    const bt = L.baseTeam(ids), known = L.ISO_KNOWN[bt.base]; const K = Object.keys(ISO_WHY);
+    const out = ids.map(id => { const sc = L.isoScores(id), ro = (D.byId[id] || {}).ro || {}, cur = ro.iso || null, r = L.isoRank(id);
+      const best = (ex) => K.filter(k => !(ex || []).includes(k)).sort((a, b) => sc[b] - sc[a])[0];
+      const o = { id, sc, cur, rec: cur || best(), why: cur ? '' : 'no ISO-8 equipped', src: '', rank: r, label: L.isoLabel(id), low: !!ro.lvl && r < L.ISO_LOW, owned: !!(D.byId[id] || {}).owned };
+      if (known && known.cls[id]) { o.rec = known.cls[id]; o.src = known.src; o.why = 'community Savage Land set'; }
+      else if (cur === 'healer' && !sc.f.heal) { o.rec = best(['healer']); o.why = 'no ally healing in this kit, so Healer’s regen and +50% healing go unused'; }
+      else if (cur === 'fortifier' && !sc.f.taunt && !((D.byId[id] || {}).tr || []).includes('Protector')) { o.rec = best(['fortifier']); o.why = 'no Taunt in this kit, so Fortifier’s clear-Vulnerable-on-hit never triggers'; }
+      return o; });
+    if (!known && !out.some(o => o.rec === 'skirmisher') && out.filter(o => o.rec === 'striker' || o.rec === 'healer').length >= 2) {
+      const c = out.filter(o => o.rec !== 'fortifier' && o.rec !== 'healer').sort((a, b) => (b.sc.skirmisher - b.sc[b.rec]) - (a.sc.skirmisher - a.sc[a.rec]))[0];
+      if (c) { c.rec = 'skirmisher'; c.why = 'nobody in this squad applies Vulnerable — a Skirmisher’s hits (counters and assists too) apply 2, which Strikers and Healers turn into bonus attacks and healing'; } }
+    out.forEach(o => { o.change = o.rec !== o.cur; o.keep = !o.change; o.what = ISO_WHY[o.rec]; delete o.sc; }); return out; };
+  L.ISO_WHY = ISO_WHY;
+  // ---- placement inside the squad: only characters whose kit touches ADJACENT allies care where they stand.
+  // Slot 3 (the middle) borders 2 and 4, so that character goes there with the two most valuable allies beside it.
+  let ADJ = null; const adjSet = () => { if (ADJ && ADJ.d === D) return ADJ.s; const s = new Set(); D.tags.forEach((t, i) => { if (/allies_adjacent/.test(t)) s.add(i); }); ADJ = { d: D, s }; return s; };
+  L.placeAdvice = team => { const ids = (team || []).filter(Boolean); if (ids.length < 3) return null; const S0 = adjSet();
+    const adj = ids.filter(id => ((D.byId[id] || {}).tgo || (D.byId[id] || {}).tg || []).some(i => S0.has(i)));
+    if (!adj.length) return { order: null, note: 'No ability in this squad depends on position — any order works.' };
+    const a = adj.sort((x, y) => L.charPow(y) - L.charPow(x))[0];
+    // the ally who gets hit most (a Taunter) wants the adjacency buff first, then the biggest hitters
+    const tn = id => /\bgain[^|.]*\bTaunt\b/i.test(kitTxt(id)) ? 1 : 0;
+    const others = ids.filter(x => x !== a).sort((x, y) => tn(y) - tn(x) || L.charPow(y) - L.charPow(x));
+    if (a === 'RedGuardian' && ids.includes('UrsaMajor') && ids.includes('Darkstar')) { const rest = ids.filter(x => !['RedGuardian', 'UrsaMajor', 'Darkstar'].includes(x));
+      return { order: ['Darkstar', rest[0] || null, 'RedGuardian', 'UrsaMajor', rest[1] || null], center: a, src: 'Allspark, Nov 24 (KiD_CC / DESTROYER Winter Guard setup — given for attack)', note: 'Red Guardian in the middle with Ursa Major beside him and Darkstar on the opposite end — “In WAR, apply Defense Up to adjacent allies.”' }; }
+    const order = [others[2] || null, others[0], a, others[1] || null, others[3] || null];
+    const line = (kitTxt(a).split(/\s*\|\|?\s*/).find(x => /adjacent all/i.test(x)) || '').trim();
+    return { order, center: a, note: `${L.name(a)} in the middle (slot 3)${line ? ' — “' + line + '”' : ''} — with ${L.name(others[0])} and ${others[1] ? L.name(others[1]) : 'the next ally'} on either side.` }; };
+
+  // ---- whole-roster war plan: defense first (offense kits kept for attack), then attack teams from what is left —
+  // no character in two places. Attack = your teams with like-for-like swaps, 3-of-5 still goes, topped up with new
+  // teams from free characters until `target` teams.
+  L.planAttack = o => { o = o || {}; const target = o.target || 14, src = o.src || {}, used = o.used || [], defIds = (o.defIds || []).slice();
+    const fx = L.fixAttackConflicts(o.atk || [], used, defIds); const teams = fx.teams; const st = L.attackStatus(teams, used, defIds);
+    const bd = C ? L.attackBoard(teams, src, defIds) : null; const per = {}; if (bd) bd.targets.forEach(t => t.hits.forEach(x => { per[x.i] = (per[x.i] || 0) + 1; }));
+    const pw = i => L.lineupPower(teams[i]).pow;
+    const taken = new Set(defIds); st.filter(s => s.status === 'used').forEach(s => s.ids.forEach(id => taken.add(id)));
+    const ready = st.filter(s => s.status === 'ready').sort((a, b) => (per[b.i] || 0) - (per[a.i] || 0) || pw(b.i) - pw(a.i)); const out = [];
+    ready.forEach(s => { if (out.length >= target) return; const avail = teams[s.i].filter(id => id && ownedId(id) && !taken.has(id)); if (avail.length < 3) return;
+      avail.forEach(id => taken.add(id)); out.push({ i: s.i, t: teams[s.i].slice(), avail, short: teams[s.i].filter(id => id && !avail.includes(id)), subs: fx.changes.filter(c => c.i === s.i), beats: per[s.i] || 0, kind: 'yours' }); });
+    if (out.length < target && C) L.suggestAttackTeams([...taken], src, target - out.length).forEach(g => { g.team.forEach(id => taken.add(id)); out.push({ i: null, t: g.team.slice(), avail: g.team.slice(), short: [], subs: [], beats: g.n, kind: 'new', name: g.name }); });
+    const dropped = st.filter(s => (s.status === 'blocked' || s.status === 'ready') && !out.some(x => x.i === s.i)).map(s => ({ i: s.i, why: s.status === 'blocked' ? 'too few of its characters free' : out.length >= target ? 'beyond your ' + target + ' attack teams' : 'its characters are needed elsewhere' }));
+    return { teams: out, dropped, target, usedTeams: st.filter(s => s.status === 'used').map(s => s.i) }; };
+  L.planWar = o => { o = o || {}; const t0 = Date.now(); const def = L.recommendDefense(o.def || {});
+    const defIds = [...(o.def && o.def.exclude || []), ...def.squads.flatMap(c => c.t), ...Object.values(def.reinf).flat()];
+    const atk = L.planAttack(Object.assign({}, o.atk || {}, { defIds })); return { def, atk, ms: Date.now() - t0 }; };
+
+  // v66 speed: the war plan scores the same lineups many times — memoize the pure scorers per data/counters load
+  const memo = (fn, keyf) => { const m = new Map(); return function () { if (m.d !== D || m.c !== C) { m.clear(); m.d = D; m.c = C; }
+    const k = keyf.apply(null, arguments); if (k == null) return fn.apply(this, arguments); if (m.has(k)) return m.get(k); const v = fn.apply(this, arguments); if (m.size > 40000) m.clear(); m.set(k, v); return v; }; };
+  const tkey = t => (t || []).filter(Boolean).slice().sort().join(',');
+  L.teamScore = memo(L.teamScore, (t, lens, o) => tkey(t) + '|' + lens + '|' + (o ? JSON.stringify(o) : '') + '|' + !!(L.ROSTER && L.ROSTER.on));
+  L.interactions = memo(L.interactions, (t, lens) => tkey(t) + '|' + lens);
+  L.teamStrength = memo(L.teamStrength, (t, o) => tkey(t) + '|' + ((o || {}).floorPct) + '|' + JSON.stringify((o || {}).src || {}) + '|' + !!(L.ROSTER && L.ROSTER.on));
   if (typeof module !== 'undefined' && module.exports) module.exports = L; else root.L = L;
 })(typeof window !== 'undefined' ? window : globalThis);
