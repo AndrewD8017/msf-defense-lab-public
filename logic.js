@@ -1747,8 +1747,14 @@
       if (have < n) missing.push((n - have) + ' more ' + ((D.traits[t] || {}).n || t)); });
     const short = spec.t.reduce((a, [t, n]) => a + Math.max(0, n - ids.filter(x => !spec.c.includes(x) && hasTr(x, t)).length), 0);
     const gap = spec.c.filter(c => !ids.includes(c)).length + (spec.no || []).filter(c => ids.includes(c)).length + short;
-    return { full: gap === 0, gap, missing };
+    // v67 four = one member short of a team entry that already has 4 of its members in (Liberty ×4 + Quasar still fields
+    // Liberty's listed attacks): every named character in, nothing excluded, the one missing piece is a team member
+    const four = gap === 1 && short === 1 && spec.t.some(([t, n]) => n >= 5 && ids.filter(x => !spec.c.includes(x) && hasTr(x, t)).length === n - 1);
+    return { full: gap === 0, gap, missing, four };
   };
+  // a lineup can field a listed ATTACK entry when it matches it fully or holds 4 of its team (v67)
+  const atkOk = m => !!(m && (m.full || m.four));
+  L.atkOk = atkOk;
   const specSize = s => s.c.length * 2 + s.t.reduce((a, x) => a + x[1], 0) + (s.no || []).length;
   // v35: a source can default to off (meta.sources[].off, e.g. MSFWAR) until switched on; src[id] true/false overrides
   L.srcIsOn = (id, src) => { const v = src && src[id]; if (v === false) return false; if (v === true) return true; const m = C && C.meta.sources.find(x => x.id === id); return !(m && m.off); };
@@ -1787,13 +1793,14 @@
     if (!C || !(att || []).some(Boolean)) return { full: true, list: [] };
     const live = i => C.byAtt[i].some(pi => onSrc(C.pairs[pi], src));
     const rows = C.atts.map((a, i) => ({ i, a, m: live(i) ? L.matchSpec(a.spec, att) : null })).filter(x => x.m && x.m.gap <= 1 && nearOk(x.a.spec, x.m));
-    const full = rows.filter(x => x.m.full), use = full.length ? full : rows;
+    const full = rows.filter(x => atkOk(x.m)), use = full.length ? full : rows;
     const by = {};
     use.forEach(x => C.byAtt[x.i].forEach(pi => { const p = C.pairs[pi]; if (!onSrc(p, src)) return; const d = C.defs[p[0]];
-      const e = by[p[0]] || (by[p[0]] = { def: d.name, sec: d.sec, rs: {}, as: x.a.name, missing: x.m.missing, best: -9 });
+      const e = by[p[0]] || (by[p[0]] = { def: d.name, sec: d.sec, rs: {}, as: x.a.name, missing: x.m.missing, best: -9, whole: false });
+      if (x.m.full) e.whole = true;
       if (e.rs[p[3]] == null || e.rs[p[3]] < p[2]) e.rs[p[3]] = p[2];
       if (p[2] > e.best) { e.best = p[2]; e.as = x.a.name; e.missing = x.m.missing; } }));
-    const list = Object.values(by).map(e => { const mg = merge(e.rs); return { def: e.def, sec: e.sec, r: mg.r, rs: e.rs, split: mg.split, nsrc: mg.n, src: Object.keys(e.rs)[0], as: e.as, missing: e.missing }; });
+    const list = Object.values(by).map(e => { const mg = merge(e.rs); return { def: e.def, sec: e.sec, r: mg.r, rs: e.rs, split: mg.split, nsrc: mg.n, src: Object.keys(e.rs)[0], as: e.as, missing: e.missing, four: !!full.length && !e.whole }; });
     return { full: !!full.length, list: list.sort((a, b) => b.r - a.r || b.nsrc - a.nsrc || a.def.localeCompare(b.def)) };
   };
   // v35 readable team name: the counter lists' own spelling when they have one ("New Avengers"), else Title Case
@@ -1900,15 +1907,18 @@
       const row = { i: ti, team: (team || []).slice(), pow: lp.pow, unowned: lp.unowned, n: 0, near: null, defenders: ids.filter(x => dset.has(x)) };
       out.teams.push(row); if (!ids.length) return;
       const ms = C.atts.map((a, i) => ({ i, a, m: live(i) ? L.matchSpec(a.spec, ids) : null })).filter(x => x.m && x.m.gap <= 1 && nearOk(x.a.spec, x.m));
-      const full = ms.filter(x => x.m.full);
+      // v67: 4 members of a listed team count as that team (its targets stay viable, marked four)
+      const full = ms.filter(x => atkOk(x.m));
       if (!full.length) { const nr = ms.sort((a, b) => a.m.gap - b.m.gap || specSize(b.a.spec) - specSize(a.a.spec))[0]; if (nr) row.near = { as: nr.a.name, missing: nr.m.missing }; return; }
+      const fours = full.filter(x => !x.m.full); if (fours.length) row.four = fours.map(x => ({ as: x.a.name, missing: x.m.missing }));
       const per = {};
       full.forEach(x => C.byAtt[x.i].forEach(pi => { const p = C.pairs[pi]; if (!onSrc(p, src)) return;
-        const e = per[p[0]] || (per[p[0]] = { rs: {}, as: x.a.name, best: -9 });
+        const e = per[p[0]] || (per[p[0]] = { rs: {}, as: x.a.name, best: -9, whole: false });
+        if (x.m.full) e.whole = true;
         if (e.rs[p[3]] == null || e.rs[p[3]] < p[2]) e.rs[p[3]] = p[2];
         if (p[2] > e.best) { e.best = p[2]; e.as = x.a.name; } }));
       Object.entries(per).forEach(([di, e]) => { const mg = merge(e.rs);
-        (hitsBy[di] || (hitsBy[di] = [])).push({ i: ti, r: mg.r, rs: e.rs, split: mg.split, nsrc: mg.n, as: e.as, reach: lp.pow > 0 ? Math.floor(lp.pow / L.PUNCH[mg.r]) : 0 }); });
+        (hitsBy[di] || (hitsBy[di] = [])).push({ i: ti, r: mg.r, rs: e.rs, split: mg.split, nsrc: mg.n, as: e.as, four: !e.whole, reach: lp.pow > 0 ? Math.floor(lp.pow / L.PUNCH[mg.r]) : 0 }); });
       row.n = Object.keys(per).length;
     });
     C.defs.forEach((d, di) => {
@@ -2555,7 +2565,7 @@
     const plugIds = D.chars.filter(c => c.owned && plugTier(c.id) && !offC.has(c.id) && !used.has(c.id) && L.charPow(c.id) >= 0.7 * DR).map(c => c.id).sort((x, y) => pw(y) - pw(x)).slice(0, 10);
     ttl.forEach(tt => { const pool = (tt.pool || []).filter(id => !offC.has(id) && !used.has(id)); const core = pool.slice().sort((x, y) => pw(y) - pw(x)).slice(0, 4);
       if (core.length < 4 || core.reduce((t, id) => t + pw(id), 0) / 4 < 0.55 * DR) return;
-      plugIds.filter(id => !core.includes(id) && !pool.includes(id)).map(id => ({ id, v: L.teamStrength([...core, id], vo).v })).sort((a, b) => b.v - a.v).slice(0, 2).forEach(x => push([...core, x.id], 'trait', tt.id)); });
+      plugIds.filter(id => !core.includes(id) && !pool.includes(id) && (pool.length < 5 || L.kitBreakF(L.kitBreak([...core, id], 'def')) === 1)).map(id => ({ id, v: L.teamStrength([...core, id], vo).v })).sort((a, b) => b.v - a.v).slice(0, 2).forEach(x => push([...core, x.id], 'trait', tt.id)); });
     if (plugIds.length >= 5) { push(plugIds.slice(0, 5), 'plugs'); if (plugIds[5]) for (let k = 0; k < 5; k++) push(plugIds.slice(0, 6).filter((x, j) => j !== k), 'plugs'); }
     // 2) lazy greedy over defense candidates
     const picks = (opts.keep || []).map(t => norm(t)).filter(t => t.length).map(t => ({ t, v: L.defValue(t, vo), src: 'keep', key: L.teamKey(t) }));
@@ -2589,8 +2599,24 @@
     picks.forEach(p => { if (p.src === 'keep') return; for (let round = 0; round < 2; round++) { const st = L.teamStrength(p.t, vo); const wk = st.weak.filter(w => w.e < 0.6 || w.low).sort((x, y) => x.e - y.e)[0]; if (!wk) break;
       let best = null; freeIds().forEach(id => { const t = p.t.map(x => x === wk.id ? id : x); const s2 = L.teamStrength(t, vo); const kit = s2.coh.extras.every(x => x.why === 'kit');
         const same = s2.coh.n > st.coh.n || (s2.coh.kind === 'pure' && st.coh.kind === 'pure');
+        if (s2.coh.kit && s2.coh.kit.off && !(st.coh.kit && st.coh.kit.off)) return;
         if (s2.coh.n >= Math.min(4, st.coh.n) && !s2.coh.base.umb && s2.v > st.v * (same || kit ? 1.04 : wk.e < 0.5 ? 1.1 : 9) && (!best || s2.v > best.v)) best = { t, v: s2.v, id }; });
       if (!best) break; used.delete(wk.id); used.add(best.id); p.t = best.t; p.v = best.v; p.key = L.teamKey(best.t); (p.up || (p.up = [])).push({ out: wk.id, in: best.id }); ups++; } });
+    // v67 plug pass: a built defensive plug left free takes the place of a squad's weak link (under-built / older tier) only
+    // where that squad's kit still works without the member (Savage Land needs 4 → Blue Marvel for Ka-Zar); never where it
+    // switches kit lines off
+    let plugMoves = 0;
+    for (let round = 0; round < 4; round++) {
+      const free = D.chars.filter(c => c.owned && plugTier(c.id) && plugTier(c.id) !== 'B' && !used.has(c.id) && !offC.has(c.id) && L.charPow(c.id) >= 0.7 * DR).map(c => c.id).sort((x, y) => pw(y) - pw(x)).slice(0, 6);
+      if (!free.length) break; let best = null;
+      free.forEach(pid => picks.forEach(p => { if (p.src === 'keep' || p.t.includes(pid)) return;
+        // only a weak link makes way (under-built, older base-stat tier, low ISO) — never a working piece like Red Guardian
+        const wk = L.teamStrength(p.t, vo).weak.filter(w => w.low || w.e < 0.8).sort((x, y) => x.e - y.e).slice(0, 2).map(w => w.id);
+        wk.forEach(out => {
+        const t = p.t.map(x => x === out ? pid : x); if (!realTeam(t) || L.kitBreakF(L.kitBreak(t, 'def')) < 1) return; const v = L.defValue(t, vo), g = v - p.v;
+        if (g > 0.02 * p.v && (!best || g > best.g)) best = { p, t, v, g, out, pid }; }); }));
+      if (!best) break; const { p } = best; used.delete(best.out); used.add(best.pid); p.t = best.t; p.v = best.v; p.key = L.teamKey(best.t);
+      (p.up || (p.up = [])).push({ out: best.out, in: best.pid, plug: true }); plugMoves++; }
     const squads = picks.slice(0, slots), rteams = picks.slice(slots, want);
     // 3) order: the first 4 (seen first) = your strongest: official hold % (Scopely war stats; kit estimate when unlisted)
     //    blended with value, fewer hard counters breaking ties; the rest by value
@@ -2604,7 +2630,7 @@
     const reinf = {}; rteams.forEach((c, k) => { if (k < order.length) reinf[k] = c.t.slice(); });
     // 5) combat mods
     const mods = L.suggestMods(order.map(c => c.t), opts.tech || []);
-    return { squads: order, reinfTeams: rteams, reinf, offense, mods, ms: Date.now() - t0, rebuilds, ups, swaps, pool: cand.length };
+    return { squads: order, reinfTeams: rteams, reinf, offense, mods, ms: Date.now() - t0, rebuilds, ups, swaps, plugMoves, pool: cand.length };
   };
   // ---- combat mods: one per squad; kit links where they exist (Bleed, dodge, Speed Bar), else the squads seen first
   L.MOD_FIT = { 'def-bleed1': ['(?:Bleed)', 'cond', 'Bleed'], 'def-bleed3': ['(?:Bleed)', 'cond', 'Bleed'], 'def-evasive': ['(?:Evade|dodge)', 'any', 'dodging'], 'def-momentum': ['(?:Speed Bar)', 'any', 'Speed Bar'], 'def-final': ['(?:Speed Up|Speed Bar)', 'any', 'speed'] };
@@ -2672,8 +2698,8 @@
     C.byDef[di].forEach(pi => { const p = C.pairs[pi]; if (!onSrc(p, src)) return; const ai = p[1]; if (!rows[ai] || rows[ai].r < p[2]) rows[ai] = { ai, r: p[2] }; });
     const list = Object.values(rows).sort((a, b) => b.r - a.r); const ready = [], build = [], cant = [], seenT = new Set();
     list.forEach(({ ai, r }) => { const a = C.atts[ai];
-      (atk || []).forEach((t, i) => { const s = status && status[i]; if (!s || s.status !== 'ready' || seenT.has(i)) return; const m = L.matchSpec(a.spec, t); if (m && m.full) { seenT.add(i);
-        const pow = L.lineupPower(t).pow, need = eff ? L.punchNeed(r, eff) : null; ready.push({ i, r, as: a.name, pow, need, ok: need == null ? null : pow >= need }); } });
+      (atk || []).forEach((t, i) => { const s = status && status[i]; if (!s || s.status !== 'ready' || seenT.has(i)) return; const m = L.matchSpec(a.spec, t); if (atkOk(m)) { seenT.add(i);
+        const pow = L.lineupPower(t).pow, need = eff ? L.punchNeed(r, eff) : null; ready.push({ i, r, as: a.name, pow, need, ok: need == null ? null : pow >= need, four: !m.full }); } });
       const f = L.fieldAttack(a.spec, freeEx || []); if (f && f.ok && f.team.length === 5) { const need = eff ? L.punchNeed(r, eff) : null; build.push({ ai, name: a.name, r, team: f.team.slice(), pow: f.pow, need, ok: need == null ? null : f.pow >= need }); }
       else cant.push({ ai, name: a.name, r, missing: f ? f.missing : [] }); });
     ready.sort((a, b) => b.r - a.r || (b.ok === true) - (a.ok === true) || b.pow - a.pow);
@@ -2728,6 +2754,30 @@
     // v66 ISO-8: under purple 3 the class bonuses (+100% Damage, +125% Health at orange) are far smaller — flag + weigh it
     const ir = ro.iso ? L.isoRank(id) : 0; const iso = !ro.lvl ? 1 : ir >= 14 ? 1 : ir >= 11 ? 0.96 : ir >= 6 ? 0.9 : 0.85;
     return { e: lv * gr * wl * ff * ab * iso, lv, gr, wl, ff, ab, iso, ir, deb, lvl: ro.lvl || 0, gear: ro.gear || 0, pow: p }; };
+  // v67 kit member requirements (Andrew, Dec 6): a member's ability line that needs N allies of the team's own trait
+  // ("with 4 TIMELESS ETERNAL allies") switches off when an outsider takes a member's slot. req = the most members any
+  // line needs (N + 1); lost = those lines that are off in this lineup. An outsider (plug) only keeps its slot when it brings
+  // most of what the lost lines did (cover = share of their effects the outsiders' own kits also produce, ≥ 60%).
+  const KB_GENERIC = new Set(['act:attack', 'act:apply', 'act:gain', 'act:stat', 'act:deny', 'act:damage']);
+  const fxTags = st => [...L.stepTags(st)].filter(t => /^(fx|deny|stat):/.test(t) || (/^act:/.test(t) && !KB_GENERIC.has(t)));
+  const THRC = new Map();
+  const kitLines = (id, tid, mode) => { const k = id + '|' + tid + '|' + mode; if (THRC.d !== D) { THRC.clear(); THRC.d = D; } if (THRC.has(k)) return THRC.get(k); const out = [];
+    L.abilities(id, 'own').forEach(a => a.steps.forEach(st => { if (st.miss) return; const on = mode === 'off' ? L.offActive(st) : !!st.def; if (!on) return;
+      (st.co || []).forEach(c => { if (!c.startsWith('threshold:')) return; const [n, names, side] = c.slice(10).split('|'); if (/enem/.test(side || '') || /^non-/i.test(names)) return;
+        const tids = splitNames(names).map(L.traitIdOf).filter(Boolean); if (tids.includes(tid) && +n >= 1 && +n <= 4) out.push({ need: +n, tids, st }); }); }));
+    THRC.set(k, out); return out; };
+  L.kitBreak = (team, mode) => { mode = mode || 'def'; const ids = (team || []).filter(Boolean); const bt = L.baseTeam(ids);
+    if (bt.umb || !D.traits[bt.base] || bt.n < 3) return null; const tid = bt.base; let req = 0; const lost = [];
+    ids.forEach(id => { if (!L.hasTrait(id, tid)) return; kitLines(id, tid, mode).forEach(x => { req = Math.max(req, x.need + 1);
+      const have = countAllies(ids, id, x.tids, false); if (have < x.need) lost.push({ id, need: x.need, have, st: x.st }); }); });
+    const team0 = L.prettyTeam(tid); if (!lost.length) return { req, n: bt.n, team: team0, lost, cover: 1, covered: true, by: bt.extra };
+    const want = new Set(); lost.forEach(x => fxTags(x.st).forEach(t => want.add(t)));
+    const got = new Set(); bt.extra.forEach(id => L.abilities(id, 'own').forEach(a => a.steps.forEach(st => { if (st.miss) return; if (mode === 'off' ? L.offActive(st) : st.def) fxTags(st).forEach(t => got.add(t)); })));
+    const hit = [...want].filter(t => got.has(t)).length, cover = want.size ? hit / want.size : 0;
+    return { req, n: bt.n, team: team0, lost, cover: Math.round(cover * 100) / 100, covered: want.size > 0 && cover >= 0.6, by: bt.extra }; };
+  // penalty for a broken kit nobody covers: 0.82 for one line off, −0.03 per extra line, floor 0.7 — a full kit with a weaker
+  // fifth member beats four + a stronger outsider unless the outsider is far stronger
+  L.kitBreakF = kb => kb && kb.lost.length && !kb.covered ? Math.max(0.7, 0.82 - 0.03 * (kb.lost.length - 1)) : 1;
   // v64 cohesion: a whole team (5/5) or a listed lineup plays as designed; a 4+1 is normal when the +1's kit links to the
   // core; anything looser needs to earn its slot. Returns the factor and why each outsider is there.
   L.teamCohesion = (team, cf) => { const ids = (team || []).filter(Boolean); const bt = L.baseTeam(ids); const n = bt.umb ? 0 : bt.n; const rec = !!cf;
@@ -2745,11 +2795,14 @@
     const kitAll = extras.every(x => x.why === 'kit'), okAll = extras.every(x => x.why === 'kit' || x.why === 'plug');
     // v66 plugs: a prized standalone defender (Blue Marvel, Mephisto, Professor X…) is how top defenses are built (Savage Land
     // + Blue Marvel, Sym6 + Professor X) — it earns its slot plus a bonus for what power and kit links don't capture
-    const bon = extras.reduce((t, x) => t * (x.why === 'plug' ? L.PLUG_BONUS[x.tier] * (x.proven ? 1.05 : x.pair ? 1.02 : 1) : 1), 1);
+    // v67: a kit that needs all its members stays whole — an outsider that switches member lines off gets no plug bonus
+    //   and the squad loses 18%+ unless it brings most of what those lines did
+    const kb = n >= 3 ? L.kitBreak(ids, 'def') : null, kbf = L.kitBreakF(kb);
+    const bon = kbf < 1 ? 1 : extras.reduce((t, x) => t * (x.why === 'plug' ? L.PLUG_BONUS[x.tier] * (x.proven ? 1.05 : x.pair ? 1.02 : 1) : 1), 1);
     if (n < 3) { const np = ids.filter(id => plugTier(id) && L.charPow(id) >= 0.7 * DR0).length;
       if (np >= 4) return { f: 0.95, n, kind: 'plugs', rec, base: bt, extras: ids.map(id => ({ id, links: 0, tier: plugTier(id), why: plugTier(id) ? 'plug' : '' })) }; }
-    const f = (n === 4 ? (rec || okAll ? 1 : 0.96) : n === 3 ? (okAll ? (rec ? 0.97 : 0.94) : rec && kitAll ? 0.95 : rec || kitAll ? 0.9 : 0.85) : 0.75) * bon;
-    return { f, n, kind: n === 4 ? '4+1' : 'mix', rec, base: bt, extras }; };
+    const f = (n === 4 ? (rec || okAll ? 1 : 0.96) : n === 3 ? (okAll ? (rec ? 0.97 : 0.94) : rec && kitAll ? 0.95 : rec || kitAll ? 0.9 : 0.85) : 0.75) * bon * kbf;
+    return { f, n, kind: n === 4 ? '4+1' : 'mix', rec, base: bt, extras, kit: kb && kb.req ? { req: kb.req, team: kb.team, lost: kb.lost.length, cover: kb.cover, covered: kb.covered, off: kbf < 1 } : null }; };
   L.teamStrength = (team, opts) => { opts = opts || {}; const ids = (team || []).filter(Boolean); if (!ids.length) return { v: 0, wpow: 0, kitF: 0, buildF: 0, hard: 0, ctrF: 1, offIds: [], built: 0, weak: [] };
     const wd = L.warDefense(ids, { floorPct: opts.floorPct != null ? opts.floorPct : 15 }); const ts = L.teamScore(ids, 'own');
     const kitF = Math.pow(Math.max(20, ts.kit) / 220, 0.7);   // 263 → ×1.13, 170 → ×0.84: a mixed bag of strong characters loses to a real team
