@@ -2563,9 +2563,14 @@
     // v66 plugs: every team's strongest four + each of your built defensive plugs (Savage Land + Blue Marvel…), and squads of
     // plugs alone (community-listed: Odin + Knull + Super Skrull + …) — the whole-defense search decides where each plug counts most
     const plugIds = D.chars.filter(c => c.owned && plugTier(c.id) && !offC.has(c.id) && !used.has(c.id) && L.charPow(c.id) >= 0.7 * DR).map(c => c.id).sort((x, y) => pw(y) - pw(x)).slice(0, 10);
-    ttl.forEach(tt => { const pool = (tt.pool || []).filter(id => !offC.has(id) && !used.has(id)); const core = pool.slice().sort((x, y) => pw(y) - pw(x)).slice(0, 4);
-      if (core.length < 4 || core.reduce((t, id) => t + pw(id), 0) / 4 < 0.55 * DR) return;
-      plugIds.filter(id => !core.includes(id) && !pool.includes(id) && (pool.length < 5 || L.kitBreakF(L.kitBreak([...core, id], 'def')) === 1)).map(id => ({ id, v: L.teamStrength([...core, id], vo).v })).sort((a, b) => b.v - a.v).slice(0, 2).forEach(x => push([...core, x.id], 'trait', tt.id)); });
+    ttl.forEach(tt => { const pool = (tt.pool || []).filter(id => !offC.has(id) && !used.has(id)); const top5 = pool.slice().sort((x, y) => pw(y) - pw(x)).slice(0, 5);
+      // v69: the four kept are the team's best five minus its most replaceable member (flex first, never a key player)
+      //      — with a flex member (community / your plans) only flex members make way; otherwise the two least important core
+      const K5 = top5.length === 5 ? L.keyPlayers(top5) : null, so = top5.length === 5 ? L.swapOrder(top5) : [];
+      const fl = K5 ? K5.rows.filter(x => x.role === 'flex').map(x => x.id) : [], drops = top5.length === 5 ? (fl.length ? fl : so.slice(0, 2)) : [null];
+      drops.forEach(drop => { const core = top5.filter(id => id !== drop).slice(0, 4);
+        if (core.length < 4 || core.reduce((t, id) => t + pw(id), 0) / 4 < 0.55 * DR) return;
+        plugIds.filter(id => !core.includes(id) && !pool.includes(id) && (pool.length < 5 || L.kitBreakF(L.kitBreak([...core, id], 'def')) === 1)).map(id => ({ id, v: L.teamStrength([...core, id], vo).v })).sort((a, b) => b.v - a.v).slice(0, 2).forEach(x => push([...core, x.id], 'trait', tt.id)); }); });
     if (plugIds.length >= 5) { push(plugIds.slice(0, 5), 'plugs'); if (plugIds[5]) for (let k = 0; k < 5; k++) push(plugIds.slice(0, 6).filter((x, j) => j !== k), 'plugs'); }
     // 2) lazy greedy over defense candidates
     const picks = (opts.keep || []).map(t => norm(t)).filter(t => t.length).map(t => ({ t, v: L.defValue(t, vo), src: 'keep', key: L.teamKey(t) }));
@@ -2596,7 +2601,7 @@
     // v64 upgrade pass: a member far below the rest (old base-stat tier, under-built, a 0.2M placeholder) is swapped for the free
     // character that lifts the squad most — only if the squad stays a whole team, a 4+1, or a listed lineup
     let ups = 0; const freeIds = () => D.chars.filter(ch => ch.owned && !used.has(ch.id) && !offC.has(ch.id)).map(ch => ch.id).sort((x, y) => pw(y) - pw(x)).slice(0, 30);
-    picks.forEach(p => { if (p.src === 'keep') return; for (let round = 0; round < 2; round++) { const st = L.teamStrength(p.t, vo); const wk = st.weak.filter(w => w.e < 0.6 || w.low).sort((x, y) => x.e - y.e)[0]; if (!wk) break;
+    picks.forEach(p => { if (p.src === 'keep') return; for (let round = 0; round < 2; round++) { const st = L.teamStrength(p.t, vo); const wk = st.weak.filter(w => (w.e < 0.6 || w.low) && !L.isKeyIn(p.t, w.id)).sort((x, y) => x.e - y.e)[0]; if (!wk) break;
       let best = null; freeIds().forEach(id => { const t = p.t.map(x => x === wk.id ? id : x); const s2 = L.teamStrength(t, vo); const kit = s2.coh.extras.every(x => x.why === 'kit');
         const same = s2.coh.n > st.coh.n || (s2.coh.kind === 'pure' && st.coh.kind === 'pure');
         if (s2.coh.kit && s2.coh.kit.off && !(st.coh.kit && st.coh.kit.off)) return;
@@ -2607,17 +2612,32 @@
     // the fewest of the others' abilities (in-game synergy count) — never the squad's only Taunter / healer / reviver, never
     // where the kit's member count breaks. It must add 1.5% (S/A) or 4% (B) to that squad.
     let plugMoves = 0; const uniq = (t, id) => { const f = placeFeat(id); return (f.taunt && t.filter(x => x !== id && placeFeat(x).taunt).length === 0) || (f.protect && t.filter(x => x !== id && placeFeat(x).protect).length === 0); };
+    // v69 key-player pass: a squad's key player sitting free comes in — for an outsider first, then a flex member, then core —
+    // as long as the kit holds and the squad keeps 90% of its score (the score undervalues what key players carry: Kahhori's
+    // War speed-bar lock lost out to Jessica Jones on raw numbers)
+    let keyMoves = 0;
+    picks.forEach(p => { if (p.src === 'keep') return; for (let r = 0; r < 2; r++) { const K = L.keyPlayers(p.t); if (!K) break; const R = L.teamRoles(K.tid);
+      const want0 = Object.values(R.rows).filter(x => x.role === 'key' && !p.t.includes(x.id) && ownedId(x.id) && !used.has(x.id) && !offC.has(x.id) && pw(x.id) >= 0.6 * DR).map(x => x.id).sort((a, b) => pw(b) - pw(a));
+      if (!want0.length) break; let best = null;
+      want0.forEach(kid => { const outs = K.rows.filter(x => x.role === 'out' || x.role === 'plug').map(x => x.id).concat(K.rows.filter(x => L.canReplace(p.t, x.id, kid) && x.role !== 'out' && x.role !== 'plug').map(x => x.id));
+        outs.forEach((out, oi) => { const t = p.t.map(x => x === out ? kid : x); if (!realTeam(t) || L.kitBreakF(L.kitBreak(t, 'def')) < 1) return; const v = L.defValue(t, vo);
+          if (v >= 0.9 * p.v && (!best || v > best.v + 1e-9)) best = { t, v, out, kid }; }); });
+      if (!best) break; used.delete(best.out); used.add(best.kid); p.t = best.t; p.v = best.v; p.key = L.teamKey(best.t); (p.up || (p.up = [])).push({ out: best.out, in: best.kid, key: true }); keyMoves++; } });
     // best placement of all free plugs at once (a plug per squad per round, max total gain — greedy put Blue Marvel where
     // Super Skrull fit better and left Super Skrull nowhere)
     for (let round = 0; round < 2; round++) {
       const free = D.chars.filter(c => c.owned && plugTier(c.id) && !used.has(c.id) && !offC.has(c.id) && L.charPow(c.id) >= 0.7 * DR).map(c => c.id).sort((x, y) => 'SAB'.indexOf(plugTier(x)) - 'SAB'.indexOf(plugTier(y)) || pw(y) - pw(x)).slice(0, 6);
       if (!free.length) break; const G = free.map(() => ({}));
       picks.forEach((p, pi) => { if (p.src === 'keep') return; const st = L.teamStrength(p.t, vo), sy = L.synCounts(p.t), wk = new Set(st.weak.filter(w => w.low || w.e < 0.8).map(w => w.id));
-        // never a piece of a community-set squad (Winter Guard's Red Guardian / Ursa Major / Darkstar) or a named partner in an ally's kit
-        const named = new Set(p.t.flatMap(x => abilSyn(x).flatMap(ab => ab.refs.filter(f => f.k === 'char').map(f => f.id))));
-        const outs = p.t.filter(id => !plugTier(id) && !uniq(p.t, id) && !named.has(id) && !(p.t.includes('RedGuardian') && ['RedGuardian', 'UrsaMajor', 'Darkstar'].includes(id))).sort((x, y) => wk.has(y) - wk.has(x) || (sy[x] || 0) - (sy[y] || 0) || pw(x) - pw(y));
-        free.forEach((pid, fi) => { if (p.t.includes(pid)) return; const bar = plugTier(pid) === 'B' ? 0.04 : 0.015;
-          outs.forEach(out => { const t = p.t.map(x => x === out ? pid : x); if (!realTeam(t) || L.kitBreakF(L.kitBreak(t, 'def')) < 1) return; const v = L.defValue(t, vo), g = v - p.v;
+        // v69: only a flex member (who the community / your plans take out) or, with a higher bar, a core member — never a key
+        // player (owns the team's member-count line, named in teammates' kits, the engine, the only Taunt / healer / reviver)
+        const K = L.keyPlayers(p.t);
+        const outsAll = K ? p.t.filter(id => !plugTier(id)) : p.t.filter(id => !uniq(p.t, id) && !plugTier(id)).sort((x, y) => wk.has(y) - wk.has(x) || (sy[x] || 0) - (sy[y] || 0) || pw(x) - pw(y));
+        free.forEach((pid, fi) => { if (p.t.includes(pid)) return;
+          const el = outsAll.map(out => ({ out, c: K ? L.canReplace(p.t, out, pid) : { tier: 'any' } })).filter(x => x.c), anyFlex = el.some(x => x.c.tier === 'flex');
+          el.filter(x => !anyFlex || x.c.tier === 'flex').forEach(({ out, c }) => { const bar = (plugTier(pid) === 'B' ? 0.04 : 0.015) * (c.tier === 'core' ? 2 : 1); const t = p.t.map(x => x === out ? pid : x); if (!realTeam(t) || L.kitBreakF(L.kitBreak(t, 'def')) < 1) return;
+            // a whole team takes one plug (4+1); a 4+1 doesn't become 3+2 unless it is all plugs
+            if (L.baseTeam(t).n < 4 && t.filter(x => plugTier(x)).length < 4) return; const v = L.defValue(t, vo), g = v - p.v;
             if (g > bar * p.v && (!G[fi][pi] || g > G[fi][pi].g)) G[fi][pi] = { t, v, g, out, pid }; }); }); });
       const MEMO = new Map(); const solve = (fi, mask) => { if (fi >= free.length) return { s: 0, a: [] }; const k = fi + '|' + mask; if (MEMO.has(k)) return MEMO.get(k);
         let best = solve(fi + 1, mask); Object.entries(G[fi]).forEach(([pi, m]) => { const bit = 1n << BigInt(pi); if (mask & bit) return; const r = solve(fi + 1, mask | bit); if (r.s + m.g > best.s) best = { s: r.s + m.g, a: r.a.concat([[+pi, m]]) }; });
@@ -2637,7 +2657,7 @@
     const reinf = {}; rteams.forEach((c, k) => { if (k < order.length) reinf[k] = c.t.slice(); });
     // 5) combat mods
     const mods = L.suggestMods(order.map(c => c.t), opts.tech || []);
-    return { squads: order, reinfTeams: rteams, reinf, offense, mods, ms: Date.now() - t0, rebuilds, ups, swaps, plugMoves, pool: cand.length };
+    return { squads: order, reinfTeams: rteams, reinf, offense, mods, ms: Date.now() - t0, rebuilds, ups, swaps, plugMoves, keyMoves, pool: cand.length };
   };
   // ---- combat mods: one per squad; kit links where they exist (Bleed, dodge, Speed Bar), else the squads seen first
   L.MOD_FIT = { 'def-bleed1': ['(?:Bleed)', 'cond', 'Bleed'], 'def-bleed3': ['(?:Bleed)', 'cond', 'Bleed'], 'def-evasive': ['(?:Evade|dodge)', 'any', 'dodging'], 'def-momentum': ['(?:Speed Bar)', 'any', 'Speed Bar'], 'def-final': ['(?:Speed Up|Speed Bar)', 'any', 'speed'] };
@@ -2927,7 +2947,10 @@
   //  · somebody must apply Vulnerable (a Skirmisher or Raider) when the squad has Strikers or a Healer
   // sentence-level: does THIS character counter / assist (not "allies gain +100% Counterattack chance")
   const sents = t => t.split(/\s*(?:\|\|?|\.\s)\s*/).filter(Boolean);
-  const selfCounter = t => sents(t).some(x => /counter(?:attack)?\b|\bcounter\b/i.test(x) && !/lower[^|.]{0,30}counter|cannot counter|enem/i.test(x) && (!/all(?:y|ies)/i.test(x) || /\bself\b/i.test(x)));
+  // v69 round 2: only real counter sources ("+50% Counterattack chance", "gain Counter", "chance to counterattack") — not rule
+  // text like "When this character performs an ISO-8 attack, Counterattack, or an Assist…" (Professor Xavier) or
+  // "Counterattack breaks this Chain" (Sylvie)
+  const selfCounter = t => sents(t).some(x => /(?:gain|\+\d+%)[^|.]{0,30}counter(?:attack)?\b|counterattack chance|chance to counter|apply counter to (?:self|this character)|gain (?:\d+ )?counter\b/i.test(x) && !/lower[^|.]{0,30}counter|cannot counter|breaks this chain|when this character performs|enem/i.test(x) && (!/all(?:y|ies)/i.test(x) || /\bself\b/i.test(x)));
   const selfAssist = t => sents(t).some(x => /gain (?:\d+ )?assist now|this character (?:assists|will assist)|when this character assists|on assist\b|gain [^|.]{0,20}assist chance/i.test(x) && !/enem/i.test(x));
   const isoFeat = id => { const c = D.byId[id] || {}, tr = c.tr || [], t = kitTxt(id), sc = L.isoScores(id);
     const role = r => tr.includes(r) ? 1 : 0;
@@ -2937,35 +2960,51 @@
     const focus = /\+\d+% focus|gain [^|.]{0,25}focus|focus for this attack|cannot be resisted|ignores? resistance/i.test(t) ? 1 : 0;
     const ctrl = /apply[^|.]{0,40}\b(stun|ability block)\b/i.test(t) ? 1 : 0;
     const hp = 2 * role('Protector') + role('Brawler') + 0.5 * role('Support') + (/gain \+\d+% max health|for \d+% of this character's max health/i.test(t) ? 0.5 : 0);
-    return { taunt: sc.f.taunt, heal: sc.f.heal, deb: sc.f.deb, crit: sc.f.crit, aoe, adj, counter, assist, rem, focus, ctrl, hp, dmg: role('Blaster') || role('Brawler'), prot: role('Protector'), ctrlr: role('Controller') }; };
+    // v69: healing strength = sentences that heal ALLIES (not "Heal Block", not self-only), capped at 3 — a primary healer, not
+    // a character with one side heal (Blade (Mighty), High Evolutionary and Venom were coming out as Healers)
+    const hs = Math.min(3, sents(t).filter(x => /\bheal(?:s|ed|ing)?\b|regeneration/i.test(x) && /all(?:y|ies)/i.test(x) && !/enem/i.test(x) && !/heal block/i.test(x)).length);
+    return { taunt: sc.f.taunt, heal: hs >= 2 ? 1 : 0, hs, deb: sc.f.deb, crit: sc.f.crit, aoe, adj, counter, assist, rem, focus, ctrl, hp, dmg: role('Blaster') || role('Brawler'), prot: role('Protector'), ctrlr: role('Controller'), sup: role('Support') }; };
+  // v69 round 2: the scales were lopsided — nearly every kit applies some debuff, so "debuffer" pushed half the roster to
+  // Skirmisher (Professor Xavier off Orange 3 Raider). Debuffs now count less, counters / assists / buff-stripping stay strong.
+  // Marvel Church's ISO-8 guide names these classes outright (Gamma example team + class examples) — a +2 nudge, any team
+  const MC_ISO = { AmadeusCho: 'skirmisher', Hulk: 'raider', SheHulk: 'striker', Abomination: 'raider', RedHulk: 'striker', Kestrel: 'striker', Pyro: 'skirmisher', IronMan: 'raider' };
+  L.MC_ISO = MC_ISO;
   const isoClassScores = f => ({
-    skirmisher: 3 * (f.counter || f.assist) + (f.focus ? 0.8 : 2) * Math.min(1.5, f.deb * 0.4 + f.rem * 0.8) + f.ctrlr + (f.aoe && f.ctrl ? 1 : 0),
-    raider: 3 * f.aoe + 1.5 * f.adj * (1 - f.aoe) + 0.5 * f.crit - (f.aoe && f.ctrl ? 1.5 : 0),
+    skirmisher: 2.5 * (f.counter || f.assist) + (f.focus ? 0.4 : 1) * Math.min(1.2, f.deb * 0.25 + f.rem * 0.8) + 0.5 * f.ctrlr + (f.aoe && f.ctrl ? 1 : 0),
+    raider: 2.5 * f.aoe + 1 * f.adj * (1 - f.aoe) + 0.5 * f.crit - (f.aoe && f.ctrl ? 1.5 : 0),
     striker: 1 + 1.2 * f.hp + f.dmg - f.aoe,
-    healer: 3.5 * f.heal,
+    healer: f.heal ? 1.2 * f.hs + 0.6 * f.sup : 0,
     fortifier: f.taunt ? 3 + 1.5 * f.prot : 0 });
-  const isoWhy = (k, f) => k === 'skirmisher' ? (f.counter || f.assist ? `${f.assist ? 'assists' : 'counterattacks'} — Skirmisher’s 2 Vulnerable also land on assists and counters` : f.rem && !f.deb ? 'strips enemy buffs — Skirmisher (Marvel Church’s Brawn example)' : f.aoe && f.ctrl ? 'hits everyone but carries Stun / Ability Block — Skirmisher’s Focus lands them (Marvel Church)' : `applies debuffs${f.focus ? '' : ' and its attacks have no Focus bonus'} — Skirmisher’s +150% Focus helps them land and its hits add 2 Vulnerable`)
+  const isoWhy = (k, f) => f && f.mc === k ? `Marvel Church’s ISO-8 guide puts ${k === 'skirmisher' ? 'this character on Skirmisher (strips buffs, applies Vulnerable)' : k === 'raider' ? 'this character on Raider' : 'this character on Striker'}` : k === 'skirmisher' ? (f.counter || f.assist ? `${f.assist ? 'assists' : 'counterattacks'} — Skirmisher’s 2 Vulnerable also land on assists and counters` : f.rem && !f.deb ? 'strips enemy buffs — Skirmisher (Marvel Church’s Brawn example)' : f.aoe && f.ctrl ? 'hits everyone but carries Stun / Ability Block — Skirmisher’s Focus lands them (Marvel Church)' : `applies debuffs${f.focus ? '' : ' and its attacks have no Focus bonus'} — Skirmisher’s +150% Focus helps them land and its hits add 2 Vulnerable`)
     : k === 'raider' ? (f.aoe ? 'hits all enemies — Raider’s crits and bonus hits add Vulnerable to several targets at once' : 'hits several targets — Raider’s crits add Vulnerable')
     : k === 'striker' ? (f.hp >= 2 ? 'high-Health role — Striker’s bonus hit deals 20% of Max Health to targets with 2+ Vulnerable' : 'damage dealer — Striker cashes in the Vulnerable the others apply')
     : k === 'healer' ? 'heals allies — Healer adds Regeneration each turn and +50% active healing'
     : 'the squad’s Taunter — Fortifier Barriers every turn and, when hit, clears Vulnerable from the whole team';
+  L.isoLvTxt = lv => !lv ? 'none' : lv >= 16 ? 'Orange ' + (lv - 15) : lv >= 11 ? 'Purple ' + (lv - 10) : lv >= 6 ? 'Blue ' + (lv - 5) : 'Green ' + lv;
   const ISO_CAP = { fortifier: 1, healer: 1, skirmisher: 2, raider: 2, striker: 2 };
   L.ISO_CAP = ISO_CAP;
   L.isoAdvice = team => { const ids = (team || []).filter(Boolean); if (!ids.length) return [];
     const bt = L.baseTeam(ids), known = L.ISO_KNOWN[bt.base]; const K = ['skirmisher', 'raider', 'striker', 'healer', 'fortifier'];
-    const rows = ids.map(id => { const f = isoFeat(id), sc = isoClassScores(f), ro = (D.byId[id] || {}).ro || {}, r = L.isoRank(id);
+    const rows = ids.map(id => { const f = isoFeat(id), sc = isoClassScores(f), ro = (D.byId[id] || {}).ro || {}, r = L.isoRank(id); if (MC_ISO[id]) { sc[MC_ISO[id]] += 2; f.mc = MC_ISO[id]; }
       const ord = K.slice().sort((a, b) => sc[b] - sc[a]);
       return { id, f, sc, ord, cur: ro.iso || null, rec: null, why: '', src: '', rank: r, label: L.isoLabel(id), low: !!ro.lvl && r < L.ISO_LOW, owned: !!(D.byId[id] || {}).owned }; });
     if (known) rows.forEach(o => { o.rec = known.cls[o.id] || o.ord[0]; o.src = known.cls[o.id] ? known.src : ''; o.why = known.cls[o.id] ? 'community ' + L.prettyTeam(bt.base) + ' set' : isoWhy(o.rec, o.f); });
     else {
-      // most clear-cut first; each takes its best class that still has room (1 Fortifier, 1 Healer, 2 of the others). Your
-      // current class stays when it scores within 0.75 of the best — switching restarts the class level (Marvel Church)
-      const n = {}; rows.slice().sort((a, b) => (b.sc[b.ord[0]] - b.sc[b.ord[1]]) - (a.sc[a.ord[0]] - a.sc[a.ord[1]])).forEach(o => {
-        const room = k => (n[k] || 0) < ISO_CAP[k] && (k !== 'fortifier' || o.f.taunt) && (k !== 'healer' || o.f.heal);
-        const top = o.ord.find(room) || o.ord[0];
-        const keep = o.cur && room(o.cur) && o.sc[o.cur] >= o.sc[top] - 0.75;
-        o.rec = keep ? o.cur : top; n[o.rec] = (n[o.rec] || 0) + 1;
-        o.why = keep && o.cur !== o.ord[0] ? `${cap1(o.cur)} fits well enough — switching restarts the class level` : (o.rec !== o.ord[0] ? `${cap1(o.ord[0])} slots are full in this squad (${ISO_CAP[o.ord[0]]} max) — ` : '') + isoWhy(o.rec, o.f); });
+      // v69 round 2 — fewest switches that follow the rules: (1) characters whose current class is right or close enough keep it
+      // (smallest loss first) — close enough = within 0.75 when the switch is free, more when it costs levels, always when you
+      // switched it yourself in the latest pull; (2) the rest take their best class that still has room (1 Fortifier — Taunters
+      // only, 1 Healer — real healers only, 2 of the others), clearest first; (3) at most 3 switches per squad
+      const n = {}, room = (o, k) => (n[k] || 0) < ISO_CAP[k] && (k !== 'fortifier' || o.f.taunt) && (k !== 'healer' || o.f.heal);
+      const lvOf = o => ((D.byId[o.id] || {}).ro || {}).isoL || {}, mineOf = o => ((D.byId[o.id] || {}).ro || {}).isoChg;
+      const tolOf = (o, k) => { const lv = lvOf(o), lost = Math.max(0, (lv[o.cur] || 0) - (lv[k] || 0)); return lost ? 1.25 + lost : 0.75; };
+      rows.forEach(o => { const mine = mineOf(o); o.own = !!(mine && mine.to === o.cur); o.loss = o.cur ? o.sc[o.ord[0]] - o.sc[o.cur] : 9; });
+      rows.filter(o => o.cur && (o.own || o.loss <= tolOf(o, o.ord[0]))).sort((x, y) => (y.own - x.own) || x.loss - y.loss).forEach(o => { if (room(o, o.cur)) { o.rec = o.cur; o.kept = true; n[o.cur] = (n[o.cur] || 0) + 1; } });
+      rows.filter(o => !o.rec).sort((x, y) => (y.sc[y.ord[0]] - y.sc[y.ord[1]]) - (x.sc[x.ord[0]] - x.sc[x.ord[1]])).forEach(o => { const k = o.ord.find(k => room(o, k)) || o.ord[0]; o.rec = k; n[k] = (n[k] || 0) + 1; });
+      const sw = rows.filter(o => o.cur && o.rec !== o.cur).sort((x, y) => (x.sc[x.rec] - x.sc[x.cur]) - (y.sc[y.rec] - y.sc[y.cur]));
+      while (sw.length > 3) { const o = sw.shift(); if ((n[o.cur] || 0) >= ISO_CAP[o.cur]) continue; n[o.rec]--; o.rec = o.cur; o.kept = true; o.capped = true; n[o.cur] = (n[o.cur] || 0) + 1; }
+      rows.forEach(o => { const lv = lvOf(o), lc = lv[o.cur] || 0, lt = lv[o.rec] || 0, lost = Math.max(0, lc - lt); o.cost = o.cur && o.rec !== o.cur ? lost : 0; o.recLv = lt;
+        o.why = o.rec === o.cur ? (o.own && o.cur !== o.ord[0] ? `you switched to ${cap1(o.cur)} yourself (${mineOf(o).on}) — kept` : o.capped ? `${cap1(o.cur)} kept — this squad already has 3 bigger switches` : o.cur !== o.ord[0] ? `${cap1(o.cur)} fits well enough` + (Math.max(0, lc - (lv[o.ord[0]] || 0)) ? ` — ${cap1(o.ord[0])} would drop you from ${L.isoLvTxt(lc)} to ${L.isoLvTxt(lv[o.ord[0]] || 0)}` : '') : isoWhy(o.rec, o.f))
+          : (o.rec !== o.ord[0] ? `${cap1(o.ord[0])} slots are full in this squad (${ISO_CAP[o.ord[0]]} max) — ` : '') + isoWhy(o.rec, o.f) + (o.cur ? (lost ? ` · costs ${lost} level${lost > 1 ? 's' : ''} (${L.isoLvTxt(lc)} → ${L.isoLvTxt(lt)})` : lt ? ` · free switch — your ${cap1(o.rec)} is already ${L.isoLvTxt(lt)}` : '') : ''); });
       if (!rows.some(o => o.rec === 'skirmisher' || o.rec === 'raider') && rows.some(o => o.rec === 'striker' || o.rec === 'healer')) {
         const c = rows.filter(o => o.rec !== 'fortifier').map(o => ({ o, k: o.sc.skirmisher >= o.sc.raider ? 'skirmisher' : 'raider' })).sort((a, b) => (b.o.sc[b.k] - b.o.sc[b.o.rec]) - (a.o.sc[a.k] - a.o.sc[a.o.rec]))[0];
         if (c) { c.o.rec = c.k; c.o.why = 'nobody else applies Vulnerable — ' + isoWhy(c.k, c.o.f); } }
@@ -2995,6 +3034,10 @@
     return { taunt, react, rx, protect: (heal ? 2 : 0) + (rev ? 2.5 : 0), heal, rev, adj: ((D.byId[id] || {}).tgo || (D.byId[id] || {}).tg || []).some(i => S0.has(i)) }; };
   const perms = a => a.length <= 1 ? [a] : a.flatMap((x, i) => perms(a.slice(0, i).concat(a.slice(i + 1))).map(p => [x].concat(p)));
   L.placeAdvice = team => { const ids = (team || []).filter(Boolean); if (ids.length < 3) return null;
+    // v69 community orders: Marvel Church's Symbiote Six (Riot in a corner with Taunt, Venom next to him, Knull in the centre,
+    // Toxin, then Quicksilver (Symbiote) in the far corner — May 2026 team page, in your Dec 6 bundle notes)
+    const SYM6 = ['Riot', 'Venom', 'Knull', 'Toxin', 'SymbioteQuicksilver'];
+    if (SYM6.every(x => ids.includes(x))) return { order: SYM6.slice(), center: 'Knull', src: 'Marvel Church Symbiote Six page (May 2026)', note: 'Riot (Taunt) in a corner, Venom beside him, Knull in the centre, Toxin, Quicksilver (Symbiote) in the far corner.', why: ['Riot (Taunt) in the corner — splash reaches only Venom', 'Venom beside Riot', 'Knull in the centre', 'Toxin, then Quicksilver (Symbiote) in the far corner'] };
     if (ids.includes('RedGuardian') && ids.includes('UrsaMajor') && ids.includes('Darkstar')) { const rest = ids.filter(x => !['RedGuardian', 'UrsaMajor', 'Darkstar'].includes(x));
       return { order: ['Darkstar', rest[0] || null, 'RedGuardian', 'UrsaMajor', rest[1] || null], center: 'RedGuardian', src: 'Allspark, Nov 24 (KiD_CC / DESTROYER Winter Guard setup — given for attack)', note: 'Red Guardian in the middle with Ursa Major beside him and Darkstar on the opposite end — “In WAR, apply Defense Up to adjacent allies.”', why: [] }; }
     const F = {}; ids.forEach(id => { F[id] = placeFeat(id); });
@@ -3050,6 +3093,72 @@
     lines.sort((a, b) => b.need - a.need); return { tid, team: L.prettyTeam(tid), req, lines, members: ms.length }; };
   L.teamReqOf = team => { const bt = L.baseTeam((team || []).filter(Boolean)); return bt.umb || !D.traits[bt.base] ? null : L.teamReq(bt.base); };
 
+  // ---- v69 key players (Andrew, Dec 7: "when choosing who to replace on a team make sure you understand who the key players
+  // are"). Per team: FLEX = who the community and your own plans take out for a plug (counter lists' "(no X)" entries, your
+  // Oct 29 war plan, Marvel Church's Arena pick); KEY = owns the line that sets the team's member count ("if this character has
+  // 4 or more ABSOLUTE A-FORCE allies…"), named in teammates' kits, the main engine (most buffs / heals / auras for the team),
+  // or a community core (Allspark's Winter Guard trio); the rest are CORE. In a lineup the only Taunt / healer / reviver is key
+  // too. Swaps take flex first, then core, never a key player.
+  const FLEX_PLAN = { SymbioteSix: [['Venom', 'Marvel Church Arena pick (Dec 2): Symbiote Six + Professor Xavier']], ShadowConclave: [['Sylvie', 'your war plan (Oct 29): Shadow Conclave + Mephisto']],
+    WinterGuard: [['Yelena', 'your war plan (Oct 29): Winter Guard + Emma Frost']], Brimstone: [['ElsaBloodstone', 'your war plan (Oct 29): Brimstone + Apocalypse']],
+    AbsoluteAForce: [['Wasp', 'your war plan (Oct 29): Absolute A-Force + Moon Girl + Dormammu']] };
+  const KEY_COMMUNITY = { WinterGuard: [['RedGuardian', 'Allspark’s Winter Guard core (Nov 24)'], ['UrsaMajor', 'Allspark’s Winter Guard core (Nov 24)'], ['Darkstar', 'Allspark’s Winter Guard core (Nov 24)']] };
+  let FLEXC = null;
+  const flexMap = () => { if (FLEXC && FLEXC.d === D && FLEXC.c === C) return FLEXC.m; const m = {};
+    const add = (tid, id, w, src) => { if (!D.byId[id] || !L.hasTrait(id, tid)) return; const t = m[tid] || (m[tid] = {}); const e = t[id] || (t[id] = { w: 0, src: [] }); e.w += w; if (e.src.length < 4 && !e.src.includes(src)) e.src.push(src); };
+    if (C) [['defs', 'community defense lists'], ['atts', 'community attack lists']].forEach(([k, lab]) => (C[k] || []).forEach(x => { const sp = x.spec; if (!sp || !(sp.no || []).length) return;
+      (sp.t || []).forEach(([tid, n]) => sp.no.forEach(id => add(tid, id, n >= 4 ? 2 : 1, lab + ': ' + x.name))); }));
+    Object.entries(FLEX_PLAN).forEach(([tid, xs]) => xs.forEach(([id, src]) => add(tid, id, 1.5, src)));
+    FLEXC = { d: D, c: C, m }; return m; };
+  const TRC = new Map();
+  L.teamRoles = tid => { if (TRC.d !== D || TRC.c !== C) { TRC.clear(); TRC.d = D; TRC.c = C; } if (TRC.has(tid)) return TRC.get(tid);
+    const tr = D.traits[tid]; if (!tr) return null; const mem = (tr.m || []).filter(id => D.byId[id] && D.byId[id].owned);
+    const fm = flexMap()[tid] || {}, req = L.teamReq(tid, 'def'), maxNeed = req && req.lines.length ? req.lines[0].need : 0;
+    const named = {}; mem.forEach(x => abilSyn(x).forEach(ab => ab.refs.forEach(f => { if (f.k === 'char' && f.id !== x && mem.includes(f.id)) (named[f.id] || (named[f.id] = new Set())).add(L.name(x)); })));
+    // engine: who gives the team the most (support / aura links to teammates) in its strongest six
+    const top = mem.slice().sort((a, b) => L.charPow(b) - L.charPow(a)).slice(0, 6), prov = {};
+    if (top.length >= 3) L.interactions(top).forEach(l => { if (l.from !== l.to && top.includes(l.to) && (l.kind === 'support' || l.kind === 'aura')) prov[l.from] = (prov[l.from] || 0) + (l.kind === 'aura' ? 2 : 1); });
+    const pv = top.map(id => prov[id] || 0).sort((a, b) => b - a), eng = pv.length >= 3 && pv[0] >= 6 && pv[0] >= 1.4 * pv[1] ? top.find(id => (prov[id] || 0) === pv[0]) : null;
+    const kc = Object.fromEntries((KEY_COMMUNITY[tid] || []).map(([id, src]) => [id, src]));
+    const rows = {}; mem.forEach(id => { const why = []; let k = 0;
+      if (maxNeed >= 3 && req.lines.some(l => l.id === id && l.need === maxNeed)) { k += 2; why.push(`owns the line that needs ${maxNeed} ${L.prettyTeam(tid)} allies`); }
+      if (kc[id]) { k += 2; why.push(kc[id]); }
+      if (eng === id) { k += 2; why.push(`the team’s engine — ${prov[id]} buffs / heals / auras for teammates`); }
+      if (named[id]) { k += 1; why.push('named in ' + [...named[id]].join(', ') + '’s kit'); }
+      const fx = fm[id]; const role = fx ? 'flex' : k >= 2 ? 'key' : 'core';
+      if (fx) why.unshift(fx.src[0].replace(/^community (defense|attack) lists: /, 'community lists: ') + (fx.src.length > 1 ? ` (+${fx.src.length - 1} more)` : ''));
+      rows[id] = { id, role, k, flexW: fx ? fx.w : 0, prov: prov[id] || 0, why }; });
+    const res = { tid, team: L.prettyTeam(tid), req: req ? req.req : 0, rows };
+    TRC.set(tid, res); return res; };
+  // a lineup: team roles + the only Taunt / healer / reviver; outsiders are 'plug' / 'out'
+  L.keyPlayers = team => { const ids = (team || []).filter(Boolean); const bt = L.baseTeam(ids); if (bt.umb || !D.traits[bt.base] || bt.n < 3) return null;
+    const R = L.teamRoles(bt.base), pf = {}; ids.forEach(id => { pf[id] = placeFeat(id); });
+    const rows = ids.map(id => { const r0 = R.rows[id]; if (!r0) return { id, role: plugTier(id) ? 'plug' : 'out', why: [plugTier(id) ? 'prized plug (tier ' + plugTier(id) + ')' : 'not ' + R.team] };
+      const r = { id, role: r0.role, base: r0.role, k: r0.k, flexW: r0.flexW, prov: r0.prov, why: r0.why.slice() };
+      if (pf[id].taunt && !ids.some(x => x !== id && pf[x].taunt)) { r.why.push('the only Taunt here'); r.uniq = true; r.uT = true; }
+      if (pf[id].protect && !ids.some(x => x !== id && pf[x].protect)) { r.why.push(pf[id].rev ? 'the only revive here' : 'the only healer here'); r.uniq = true; r.uP = true; }
+      if (r.uniq) r.role = 'key'; return r; });
+    return { tid: bt.base, team: R.team, rows }; };
+  // may `inId` take `out`'s slot? null = no (a key player); else the tier: 'out' (an outsider), 'flex', 'core'. The only Taunt /
+  // healer / reviver can go when the newcomer brings the same (Iron Raider + Ares for Iron Monger — both Taunt)
+  L.canReplace = (team, out, inId) => { const K = L.keyPlayers(team); if (!K) return { tier: 'any' }; const r = K.rows.find(x => x.id === out); if (!r) return null;
+    if (r.role === 'out' || r.role === 'plug') return { tier: 'out' }; if (r.base === 'key') return null;
+    if (r.uniq) { const g = inId ? placeFeat(inId) : null; if (!g || (r.uT && !g.taunt) || (r.uP && !g.protect)) return null; }
+    return { tier: r.base }; };
+  // who goes first when a slot is needed: flex (most-cited first), then core (least key weight, fewest team links, lowest power)
+  L.swapOrder = team => { const K = L.keyPlayers(team); if (!K) return (team || []).filter(Boolean).slice().sort((a, b) => L.charPow(a) - L.charPow(b));
+    return K.rows.filter(r => r.role === 'flex' || r.role === 'core').sort((a, b) => (a.role === 'flex' ? 0 : 1) - (b.role === 'flex' ? 0 : 1) || b.flexW - a.flexW || a.k - b.k || a.prov - b.prov || L.charPow(a.id) - L.charPow(b.id)).map(r => r.id); };
+  L.isKeyIn = (team, id) => { const K = L.keyPlayers(team); const r = K && K.rows.find(x => x.id === id); return !!(r && r.role === 'key'); };
+
+  // v69 round 2: what to build next for this defense — weak links in the planned squads, key players first (they can't be
+  // swapped out, so building them is the only fix), then by how strong the squad is (better squads first)
+  L.buildPriorities = (teams, opts) => { const vo = Object.assign({ floorPct: 15 }, opts || {}); const out = [];
+    (teams || []).forEach((t, i) => { const ids = (t || []).filter(Boolean); if (ids.length < 3) return; const st = L.teamStrength(ids, vo), K = L.keyPlayers(ids);
+      st.weak.forEach(w => { const r = K && K.rows.find(x => x.id === w.id), ro = (D.byId[w.id] || {}).ro || {};
+        out.push({ id: w.id, sq: i, team: L.baseTeam(ids).label, role: r ? r.role : 'out', key: !!(r && r.role === 'key'), why: w.why, e: w.e, v: st.v,
+          now: `${(L.charPow(w.id) / 1e6).toFixed(2)}M · G${ro.gear || '–'}${ro.gear && ro.gear < 21 ? ' ' + (ro.gs || 0) + '/6' : ''} · L${ro.lvl || '–'}${ro.dia ? ' · ' + ro.dia + '◆' : ''}` }); }); });
+    return out.sort((a, b) => (b.key - a.key) || (b.v - a.v) || (a.e - b.e)); };
+
   // ---- whole-roster war plan: defense first (offense kits kept for attack), then attack teams from what is left —
   // no character in two places. Attack = your teams with like-for-like swaps, 3-of-5 still goes, topped up with new
   // teams from free characters until `target` teams.
@@ -3067,10 +3176,21 @@
     if (C) { const ap = Object.keys(L.PLUGS).filter(id => L.PLUGS[id].side === 'off' && ownedId(id) && !taken.has(id) && L.charPow(id) >= 0.7 * (refs().defRef || 0));
       ap.forEach(pid => { let best = null; out.forEach(x => { if (x.t.includes(pid)) return; const n0 = L.attackBoard([x.t], src, defIds).targets.length;
         const named = new Set(x.t.flatMap(y => abilSyn(y).flatMap(ab => ab.refs.filter(f => f.k === 'char').map(f => f.id))));
-        x.avail.filter(id => !named.has(id) && !L.PLUGS[id]).forEach(o => { const t = x.t.map(y => y === o ? pid : y), n = L.attackBoard([t], src, defIds).targets.length;
+        const KX = L.keyPlayers(x.t), el = KX ? x.avail.map(id => ({ id, c: L.canReplace(x.t, id, pid) })).filter(e => e.c) : null, anyF = el && el.some(e => e.c.tier === 'flex');
+        (el ? el.filter(e => !anyF || e.c.tier === 'flex').map(e => e.id) : x.avail.filter(id => !named.has(id))).filter(id => !L.PLUGS[id]).forEach(o => { const t = x.t.map(y => y === o ? pid : y), n = L.attackBoard([t], src, defIds).targets.length;
           if (n > n0 && (!best || n - n0 > best.d || (n - n0 === best.d && L.charPow(o) < L.charPow(best.o)))) best = { x, o, t, d: n - n0, n }; }); });
         if (!best) return; const x = best.x; taken.add(pid); x.t = best.t; x.avail = x.avail.map(y => y === best.o ? pid : y); x.beats = best.n;
         x.subs.push({ i: x.i, out: best.o, in: pid, why: 'prized attack plug — +' + best.d + ' listed target' + (best.d > 1 ? 's' : ''), plug: true }); }); }
+    // v69 open slots: a team going with fewer than five (a member on defense / used elsewhere, or an empty slot) gets the free
+    // character that helps it most — listed targets first, then a teammate of the same team, a prized plug, power
+    if (C) { const DR = refs().defRef || 0;
+      const freeA = () => D.chars.filter(c => c.owned && !taken.has(c.id) && L.charPow(c.id) >= 0.6 * DR).map(c => c.id).sort((a, b) => L.charPow(b) - L.charPow(a)).slice(0, 20);
+      out.forEach(x => { for (let k = 0; k < 5; k++) { const cur = x.t[k]; if (cur && x.avail.includes(cur)) continue;
+        const base = x.t.filter((y, j) => j !== k && y && x.avail.includes(y)); if (base.length < 3) continue; const bb = L.baseTeam(base).base, n0 = L.attackBoard([base], src, defIds).targets.length;
+        let best = null; freeA().forEach(id => { const n = L.attackBoard([base.concat(id)], src, defIds).targets.length; if (n < n0) return;
+          const sc = (n - n0) * 10 + (bb && L.hasTrait(id, bb) ? 4 : 0) + (L.PLUGS[id] ? 2 : 0) + L.charPow(id) / 1e6; if (!best || sc > best.sc) best = { id, sc, n }; });
+        if (!best) continue; taken.add(best.id); x.subs.push({ i: x.i, out: cur || null, in: best.id, why: cur ? L.name(cur) + ' is busy — best free fill' + (best.n > n0 ? ' (+' + (best.n - n0) + ' targets)' : '') : 'fills the open slot', fill: true });
+        x.t[k] = best.id; x.avail.push(best.id); x.short = (x.short || []).filter(y => y !== cur); x.beats = Math.max(x.beats || 0, best.n); } }); }
     const dropped = st.filter(s => (s.status === 'blocked' || s.status === 'ready') && !out.some(x => x.i === s.i)).map(s => ({ i: s.i, why: s.status === 'blocked' ? 'too few of its characters free' : out.length >= target ? 'beyond your ' + target + ' attack teams' : 'its characters are needed elsewhere' }));
     return { teams: out, dropped, target, usedTeams: st.filter(s => s.status === 'used').map(s => s.i) }; };
   L.planWar = o => { o = o || {}; const t0 = Date.now(); const def = L.recommendDefense(o.def || {});
