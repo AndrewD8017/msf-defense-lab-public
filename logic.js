@@ -3197,6 +3197,275 @@
     const defIds = [...(o.def && o.def.exclude || []), ...def.squads.flatMap(c => c.t), ...Object.values(def.reinf).flat()];
     const atk = L.planAttack(Object.assign({}, o.atk || {}, { defIds })); return { def, atk, ms: Date.now() - t0 }; };
 
+  // ==== v70 battle simulator (Andrew, Dec 7: "the enemy is not human controlled … run on an algorithm") ================
+  // MSF fights are turn-based on Speed Bars, and the developers keep the AI "intentionally simplistic … choosing the most
+  // powerful attack available" (Game Informer, 2020). This replays a fight from your roster stats and the parsed ability
+  // lines — attacks (%, piercing, AoE, adjacent, drain), buffs / debuffs with Marvel Church's numbers (Offense / Defense
+  // Up & Down ±50%, Minor ±25%, Speed Up / Slow ±50%, Regeneration 10%, Vulnerable +10%, Exhausted +20%, Taunt, Stealth,
+  // Evade, Deflect 25%, Counter 60%, Deathproof, Immunity, Stun, Ability Block, Disrupted, Heal Block, Safeguard / Trauma,
+  // flips), heals, barriers, Speed Bar, Ability Energy, revives, assists — many times over (Monte Carlo). Numbers the game
+  // doesn't publish (armor curve, Focus vs Resist, Bleed size, AI target choice) live in L.SIM and are tuned against the
+  // counter lists' ratings (L.simCalibrate). Treat results as a strong estimate, not a replay of the real game.
+  const SIM = L.SIM = { runs: 160, maxTurns: 110, armorK: 2.0, focusExp: 2, bleedPct: 0.15, blindMiss: 0.5, aiLow: 0.7,
+    counterPct: 0.6, assistPct: 0.6, drain: 0.3, critBase: 0.5, startBar: 12, dmgScale: 1, version: 'v70' };
+  // tuned on the counter lists (L.simCalibrate): focus vs resist ~linear; a 10% defender edge makes ⊜ (even) matchups ~50/50
+  SIM.focusExp = 1; SIM.defEdge = 0.1;
+  SIM.calib = { n: 326, fav: 55, against: 43, rho: 0.11, on: '2026-12-07' };
+  const SIM_POS = new Set(['Offense Up', 'Minor Offense Up', 'Defense Up', 'Minor Defense Up', 'Speed Up', 'Taunt', 'Stealth', 'Evade', 'Deflect', 'Minor Deflect', 'Counter',
+    'Immunity', 'Safeguard', 'Regeneration', 'Minor Regeneration', 'Deathproof', 'Assist Now', 'Charged', 'Revive Once', 'Empowered']);
+  const SIM_NEG = new Set(['Offense Down', 'Minor Offense Down', 'Defense Down', 'Minor Defense Down', 'Slow', 'Stun', 'Ability Block', 'Blind', 'Disrupted', 'Heal Block', 'Trauma',
+    'Bleed', 'Minor Bleed', 'Vulnerable', 'Exhausted', 'Exposed', 'Silence', 'Darkness']);
+  const SIM_FLIP = { 'Offense Up': 'Offense Down', 'Offense Down': 'Offense Up', 'Defense Up': 'Defense Down', 'Defense Down': 'Defense Up', 'Minor Defense Up': 'Minor Defense Down',
+    'Minor Defense Down': 'Minor Defense Up', 'Speed Up': 'Slow', Slow: 'Speed Up', Taunt: 'Bleed', Stealth: 'Bleed', Counter: 'Bleed', Deathproof: 'Bleed', Immunity: 'Disrupted',
+    Disrupted: 'Immunity', Safeguard: 'Trauma', Trauma: 'Safeguard', Regeneration: 'Bleed', 'Minor Regeneration': 'Minor Bleed', Bleed: 'Regeneration', 'Minor Bleed': 'Minor Regeneration',
+    'Ability Block': 'Evade', Evade: 'Ability Block', Blind: 'Stealth', 'Heal Block': 'Deathproof', Stun: 'Counter', Deflect: 'Vulnerable', 'Minor Deflect': 'Vulnerable' };
+  // effects that last until used (or stack), not by turns
+  const SIM_USE = new Set(['Evade', 'Deflect', 'Minor Deflect', 'Counter', 'Deathproof', 'Assist Now', 'Charged', 'Exposed', 'Revive Once', 'Empowered', 'Exhausted']);
+  const SIM_LOGT = { spawn: 'battle start', spawn_last: 'battle start', match_start: 'battle start', until_first_turn: 'battle start', first_turn: 'first turn', kill: 'after a kill',
+    death_ally: 'ally down', death_enemy: 'enemy down', death_self: 'on defeat', revive: 'revived', hp_self: 'low health', hp_ally: 'ally low' };
+  const SIM_STACK = new Set(['Evade', 'Deflect', 'Minor Deflect', 'Counter', 'Charged', 'Vulnerable', 'Exhausted', 'Bleed', 'Minor Bleed', 'Assist Now']);
+  let SEED = 1; const rnd = () => { SEED = (SEED * 1103515245 + 12345) % 2147483648; return SEED / 2147483648; };
+  const STATK = { 'Max Health': 'maxHp', Damage: 'dmg', Armor: 'armor', Focus: 'focus', 'Extra Focus': 'focus', Resistance: 'resist', 'Extra Resistance': 'resist', Speed: 'speed',
+    'Crit Chance': 'crit', 'Extra Crit Chance': 'crit', 'Crit Damage': 'critD', 'Dodge Chance': 'dodge', 'Block Chance': 'block', 'Block Amount': 'blockAmt', Drain: 'drain',
+    'Damage Reduction': 'dr', 'Counter Chance': 'counterCh', 'Assist Chance': 'assistCh' };
+  // stand-in stats for a character you don't own (an enemy's Annihilus): the owned character of the same role nearest in power
+  const standIn = id => { const c = D.byId[id] || {}, role = ['Protector', 'Brawler', 'Blaster', 'Controller', 'Support'].find(r => (c.tr || []).includes(r));
+    const own = D.chars.filter(x => x.owned && x.ro && x.ro.st && x.ro.st.health && (!role || (x.tr || []).includes(role))).sort((a, b) => b.ro.pow - a.ro.pow);
+    return own[Math.min(10, own.length - 1)] || null; };
+  const TPL = new Map();
+  // a unit template: stats + the ability lines live for that side (attackers: WAR OFFENSE / all-mode lines; defenders: WAR DEFENSE)
+  const simTpl = (id, side) => { const k = id + '|' + side; if (TPL.d !== D) { TPL.clear(); TPL.d = D; } if (TPL.has(k)) return TPL.get(k);
+    const c = D.byId[id] || {}, ro = c.ro || {}, own = !!(ro.st && ro.st.health), si = own ? null : standIn(id), st = own ? ro.st : ((si && si.ro.st) || {});
+    const ab = {}; L.abilities(id, own ? 'own' : 'max').forEach(x => { const a = x.a || {}; if (own && x.ownLocked) return;
+      const steps = (x.steps || []).filter(s => !s.miss && (side === 'def' ? !!s.def : L.offActive(s)));
+      ab[a.s] = { slot: a.s, name: a.n || a.s, cost: a.oen != null ? a.oen : a.en, start: a.ose != null ? a.ose : a.se, steps,
+        props: new Set(steps.filter(s => (s.tr || []).includes('on_use') || !(s.tr || []).length).flatMap(s => s.p || [])),
+        pct: ((steps.find(s => (s.a || []).some(x => x.v === 'attack')) || { a: [] }).a.find(x => x.v === 'attack') || {}).pct || 0 }; });
+    const trs = new Set(); Object.values(ab).forEach(a => a.steps.forEach(s => (s.tr || []).forEach(x => trs.add(x))));
+    const t = { id, name: L.name(id), own, st, ab, trs, pow: own ? (L.charPow(id) || 1) : ((si && si.ro.pow) || 1), stand: si ? si.id : null }; TPL.set(k, t); return t; };
+  const SID = new WeakMap(); let sidN = 0; const sid = s => SID.get(s) || (SID.set(s, ++sidN), sidN);
+  const mkUnit = (id, side, slot, o) => { const T = simTpl(id, side), s = T.st || {}, k = o.scale || 1, room = side === 'def' ? (SIM.defEdge || 0) + (o.room || 0) : 0;
+    const u = { id, name: T.name, side, slot, T, alive: true, bar: rnd() * SIM.startBar, fx: {}, barrier: 0, immune: new Set(), vs: [], dmgDone: 0, hpTrig: new Set(),
+      maxHp: (s.health || 1e6) * k * (1 + room), dmg: (s.damage || 1e5) * k * (1 + room), armor: (s.armor || 0) * k, focus: (s.focus || 0) * k, resist: (s.resist || 0) * k,
+      speed: s.speed || 100, crit: s.critChance || 0, critD: s.critDamageBonus || 0, dodge: s.dodgeChance || 0, block: s.blockChance || 0, blockAmt: s.blockAmount || 25,
+      drain: 0, dr: 0, once: new Set(), used: new Set(), turns: 0, tmp: null, en: { special: (T.ab.special || {}).start || 0, ultimate: (T.ab.ultimate || {}).start || 0 } };
+    u.hp = u.maxHp; return u; };
+  // ---- one battle
+  const simRun = (A, B, log) => {
+    const all = A.concat(B); let turn = 0; const say = s => { if (log && log.length < 400) log.push(s); };
+    const foes = u => (u.side === 'atk' ? B : A).filter(x => x.alive), mates = u => (u.side === 'atk' ? A : B).filter(x => x.alive);
+    const has = (u, e) => !!(u.fx[e] && u.fx[e].n > 0), take = (u, e, n) => { const f = u.fx[e]; if (!f) return; f.n -= n || 1; if (f.n <= 0) delete u.fx[e]; };
+    const add = (u, e, dur, n, src) => { if (!u.alive) return; const f = u.fx[e] || (u.fx[e] = { n: 0, dur: 0 }); f.n = SIM_STACK.has(e) ? Math.min(f.n + (n || 1), 99) : 1;
+      f.dur = SIM_USE.has(e) ? Infinity : Math.max(f.dur, dur || (e === 'Taunt' || e === 'Stun' ? 1 : 2)); if (src) f.src = src.dmg; if (u.T.trs.has('on_effect:' + e)) trig(u, 'on_effect:' + e, {}); };
+    const speedOf = u => u.speed * (has(u, 'Speed Up') ? 1.5 : 1) * (has(u, 'Slow') ? 0.5 : 1);
+    const offM = u => (has(u, 'Offense Up') ? 1.5 : 1) * (has(u, 'Minor Offense Up') ? 1.25 : 1) * (has(u, 'Offense Down') ? 0.5 : 1) * (has(u, 'Minor Offense Down') ? 0.75 : 1) * Math.pow(0.8, (u.fx.Exhausted || { n: 0 }).n);
+    const adj = x => { const side = (x.side === 'atk' ? A : B).filter(y => y.alive && y !== x).sort((a, b) => a.slot - b.slot); const l = side.filter(y => y.slot < x.slot).pop(), r = side.find(y => y.slot > x.slot); return [l, r].filter(Boolean); };
+    const heal = (t, amt) => { if (!t.alive || has(t, 'Heal Block') || amt <= 0) return; t.hp = Math.min(t.maxHp, t.hp + amt); };
+    const die = (t, by) => { t.alive = false; t.hp = 0; say(`   ✖ ${t.name} is defeated`); all.forEach(x => { if (x.alive) trig(x, 'death_any', { dead: t }); });
+      trig(t, 'death_self', { attacker: by }); mates(t).forEach(m => trig(m, 'death_ally', { dead: t })); foes(t).forEach(f => trig(f, 'death_enemy', { dead: t })); if (by && by.alive) trig(by, 'kill', { dead: t }); };
+    const hurt = (t, d, by, p) => { if (!t.alive || d <= 0) return 0; let rest = d; if (t.barrier > 0) { const b = Math.min(t.barrier, rest); t.barrier -= b; rest -= b; }
+      t.hp -= rest; if (by) by.dmgDone += d;
+      if (t.hp <= 0) { if (has(t, 'Deathproof') && !(p && p.has('ignore_deathproof'))) { t.hp = 1; take(t, 'Deathproof'); say(`   ${t.name} survives on Deathproof`); }
+        else if (has(t, 'Revive Once')) { take(t, 'Revive Once'); t.hp = t.maxHp * 0.5; say(`   ${t.name} revives`); trig(t, 'revive', {}); } else die(t, by); }
+      else { const pc = 100 * t.hp / t.maxHp; [75, 50, 40, 30, 25, 20, 10].forEach(h => { if (pc < h && !t.hpTrig.has(h)) { t.hpTrig.add(h); trig(t, 'hp_self', { below: h, attacker: by, hpUnit: t });
+        mates(t).filter(m => m !== t).forEach(m => trig(m, 'hp_ally', { below: h, hpUnit: t, attacker: by })); foes(t).forEach(f => trig(f, 'hp_enemy', { below: h, hpUnit: t, tgt: t })); } }); }
+      return d; };
+    const debuff = (u, t, e, dur, n, p) => { if (!t.alive || t.immune.has(e)) return false;
+      if (!(p && p.has('unresistable'))) { if (has(t, 'Immunity')) { take(t, 'Immunity'); return false; }
+        const f = u.focus * (has(u, 'Offense Up') ? 1.5 : 1) * (has(u, 'Offense Down') ? 0.5 : 1) * (p && p.has('extra_focus') ? 1.5 : 1) * (1 + ((u.tmp ? u.tmp.focus : 0) + vsSum(u, t, 'focus')) / 100),
+          r = t.resist * (has(t, 'Defense Up') ? 1.5 : 1) * (has(t, 'Defense Down') ? 0.5 : 1);
+        if (f < r && rnd() > Math.pow(f / Math.max(1, r), SIM.focusExp)) return false; }
+      add(t, e, dur, n, u); return true; };
+    const buff = (t, e, dur, n) => { if (!t.alive || has(t, 'Disrupted') || t.immune.has('+' + e)) return; if (e === 'Barrier') return; add(t, e, dur, n); };
+    const clearFx = (t, which, n, src) => { const pos = which === 'pos'; if (pos && has(t, 'Safeguard')) return; if (!pos && has(t, 'Trauma')) return;
+      Object.keys(t.fx).filter(e => (pos ? SIM_POS : SIM_NEG).has(e)).slice(0, n || 99).forEach(e => delete t.fx[e]); };
+    const flipFx = (t, which, n, src) => { const pos = which === 'pos'; if (pos && has(t, 'Safeguard')) return; if (!pos && has(t, 'Trauma')) return;
+      Object.keys(t.fx).filter(e => (pos ? SIM_POS : SIM_NEG).has(e) && SIM_FLIP[e]).slice(0, n || 99).forEach(e => { const f = t.fx[e]; delete t.fx[e]; add(t, SIM_FLIP[e], f.dur === Infinity ? 2 : f.dur, 1, src); }); };
+    const vsSum = (u, t, k) => u.vs.reduce((s, v) => s + (v.stat === k && v.on.some(e => has(t, e)) ? v.pct : 0), 0);
+    // 'per' lines: per:GAMMA|ally (allies with the trait), per:MYSTIC|enemy, per:Defense|Up (stacks of an effect on self)
+    const perN = (u, s) => { const c = (s.co || []).find(x => x.startsWith('per:')); if (!c) return 1; const [nm, sd] = c.slice(4).split('|');
+      if (/^(ally|allies|enemy|enemies|all)$/.test(sd || '')) { const tids = splitNames(nm || '').map(L.traitIdOf).filter(Boolean); if (!tids.length) return 1;
+        const pool = /^enem/.test(sd) ? foes(u) : mates(u).filter(x => x !== u); return pool.filter(x => tids.some(t => L.hasTrait(x.id, t))).length; }
+      const e = ((nm || '') + ' ' + (sd || '')).trim(); return u.fx[e] ? u.fx[e].n : 0; };
+    // this attack's own stat lines ("+100% Crit Chance against targets with Defense Down", "+50% Extra Focus for each MYSTIC enemy")
+    const useMods = (u, ab, ctx) => { const m = { dmg: 0, focus: 0, crit: 0, critD: 0 }; let any = false;
+      ab.steps.forEach(s => { const tr = s.tr || []; if (tr.length && !tr.includes('on_use')) return; const st = (s.a || []).filter(x => x.v === 'stat'); if (!st.length) return;
+        if (!cond(u, s, Object.assign({}, ctx))) return; const k = perN(u, s);
+        st.forEach(x => { if ((x.tg || []).length && !x.tg.includes('self')) return; const key = STATK[x.stat]; if (!(key in m)) return; if (x.vs && !(ctx.tgt && x.vs.some(e => has(ctx.tgt, e)))) return;
+          m[key] += (x.sign == null ? 1 : x.sign) * Math.abs(x.pct || 0) * k; any = true; }); });
+      return any ? m : null; };
+    // transfer / copy / spread of effects
+    const moveFx = (u, x, step, ctx) => { const es = x.e || [], ex = new Set(x.ex || []), n = x.n || 1, pos = es.includes('*positive'), neg = es.includes('*negative');
+      const pickE = t => Object.keys(t.fx).filter(e => !ex.has(e) && ((pos && SIM_POS.has(e)) || (neg && SIM_NEG.has(e)) || es.includes(e)));
+      const T = tgts(u, x.tg, step, ctx), friends = T.filter(t => t.side === u.side), enemies = T.filter(t => t.side !== u.side), dd = f => f.dur === Infinity ? 2 : f.dur;
+      if (x.v === 'spread') { const src = pos ? u : (ctx.tgt && ctx.tgt.alive ? ctx.tgt : null); if (!src) return; const e2 = pickE(src).slice(0, n);
+        (pos ? friends.filter(t => t !== u) : foes(u).filter(t => t !== src)).forEach(t => e2.forEach(e => { const f = src.fx[e]; if (!f) return; if (pos) buff(t, e, dd(f), f.n); else debuff(u, t, e, dd(f), f.n, null); })); return; }
+      if (pos && enemies.length) { const rcv = friends.length ? friends : [u]; enemies.forEach(t => { if (has(t, 'Safeguard')) return; pickE(t).slice(0, n).forEach(e => { const f = t.fx[e]; delete t.fx[e]; rcv.forEach(r => buff(r, e, dd(f), f.n)); }); }); }
+      if (neg) { if (x.v === 'copy' && !enemies.length) { friends.filter(g => g !== u).forEach(g => pickE(g).slice(0, n).forEach(e => { const f = g.fx[e]; delete g.fx[e]; add(u, e, dd(f), f.n); })); return; }
+        const rcv = enemies.length ? enemies : (ctx.attacker && ctx.attacker.alive && ctx.attacker.side !== u.side ? [ctx.attacker] : (ctx.tgt && ctx.tgt.alive && ctx.tgt.side !== u.side ? [ctx.tgt] : []));
+        (friends.length ? friends : [u]).forEach(g => pickE(g).slice(0, n).forEach(e => { const f = g.fx[e]; delete g.fx[e]; rcv.forEach(r => add(r, e, dd(f), f.n, u)); })); } };
+    // ---- targets of an action line
+    const tgts = (u, list, step, ctx) => { const out = []; (list || []).forEach(g => {
+      if (g === 'self') out.push(u); else if (g === 'enemy_primary') { if (ctx.tgt && ctx.tgt.alive) out.push(ctx.tgt); }
+      else if (g === 'enemy_adjacent') { if (ctx.tgt && ctx.tgt.alive) out.push(ctx.tgt, ...adj(ctx.tgt)); }
+      else if (g === 'enemy_all') out.push(...foes(u)); else if (g === 'enemy_attacker') { if (ctx.attacker && ctx.attacker.alive) out.push(ctx.attacker); }
+      else if (g === 'enemy_any' || g === 'enemy_pick' || g === 'enemy_random') { const c = foes(u); if (c.length) out.push(c[Math.floor(rnd() * c.length)]); }
+      else if (g === 'allies_trait') { const tids = (step.rf || []).filter(f => f.rel === 'ally' && f.k === 'trait' && !f.neg).map(f => f.id); out.push(...mates(u).filter(m => m !== u && (!tids.length || tids.some(t => L.hasTrait(m.id, t))))); }
+      else if (g === 'allies_all') out.push(...mates(u).filter(m => m !== u)); else if (g === 'self+allies') out.push(...mates(u));
+      else if (g === 'ally_named') { const ids = (step.rf || []).filter(f => f.k === 'char').map(f => f.id); out.push(...mates(u).filter(m => ids.includes(m.id))); }
+      else if (g === 'ally_pick') { const c = mates(u).filter(m => m !== u); if (c.length) out.push(c.reduce((a, b) => a.hp / a.maxHp <= b.hp / b.maxHp ? a : b)); }
+      else if (g === 'ally_random') { const c = mates(u).filter(m => m !== u); if (c.length) out.push(c[Math.floor(rnd() * c.length)]); }
+      else if (g === 'allies_adjacent') out.push(...adj(u)); }); return [...new Set(out)]; };
+    // ---- conditions on a line
+    const cond = (u, step, ctx) => { const co = step.co || []; if (!co.length) { ctx.prevFail = false; return true; } let ok = true;
+      for (const c of co) { const i = c.indexOf(':'), k = i < 0 ? c : c.slice(0, i), rest = i < 0 ? '' : c.slice(i + 1);
+        if (k === 'else_branch') { ok = ok && !!ctx.prevFail; continue; }
+        if (k === 'threshold') { const [n, names, side] = rest.split('|'); const tids = splitNames(names || '').map(L.traitIdOf).filter(Boolean);
+          const pool = /enem/.test(side || '') ? foes(u) : mates(u).filter(x => x !== u); ok = ok && pool.filter(x => tids.some(t => L.hasTrait(x.id, t))).length >= +n; continue; }
+        if (k === 'self_state') { ok = ok && has(u, rest); continue; } if (k === 'target_state') { ok = ok && !!ctx.tgt && has(ctx.tgt, rest); continue; }
+        if (k === 'chance') { ok = ok && rnd() * 100 < +rest; continue; }
+        if (k === 'hp_state') { const [dir, v] = rest.split('|'), pc = 100 * u.hp / u.maxHp; ok = ok && (dir === 'above' ? pc > +v : pc < +v); continue; }
+        if (k === 'target_trait') { const t = L.traitIdOf(rest); ok = ok && !!ctx.tgt && !!t && L.hasTrait(ctx.tgt.id, t); continue; }
+        if (k === 'if_ally') { const ids = (step.rf || []).filter(f => f.k === 'char' && f.rel === 'ally').map(f => f.id); ok = ok && (!ids.length || ids.some(id => mates(u).some(m => m.id === id))); continue; }
+        if (k === 'per' || k === 'count_generic') continue; ok = false; }
+      if (!co.includes('else_branch')) ctx.prevFail = !ok; return ok; };
+    // ---- one hit
+    const hit = (u, t, pct, p, ctx, mh) => { if (!t || !t.alive || !u.alive) return 0; const unav = p.has('unavoidable'), undg = unav || p.has('undodgeable');
+      if (!unav && has(t, 'Evade')) { take(t, 'Evade'); say(`   ${t.name} evades`); return 0; }
+      if (has(u, 'Blind') && !p.has('cannot_miss') && rnd() < SIM.blindMiss) { say(`   ${u.name} misses (Blind)`); return 0; }
+      if (!undg && !has(t, 'Stun') && rnd() * 100 < t.dodge) { say(`   ${t.name} dodges`); trig(t, 'dodge', { attacker: u }); return 0; }
+      const tm = u.tmp || {}; let d = (mh ? t.maxHp * pct / 100 : u.dmg * pct / 100 * offM(u) * Math.max(0.1, 1 + ((tm.dmg || 0) + vsSum(u, t, 'dmg')) / 100)) * SIM.dmgScale; let crit = false;
+      const cc = u.crit + (tm.crit || 0) + vsSum(u, t, 'crit');
+      if (!mh && (p.has('always_crit') || rnd() * 100 < cc)) { d *= 1 + SIM.critBase + (u.critD + (tm.critD || 0)) / 100; crit = true; }
+      if (!mh && !p.has('piercing') && !p.has('ignore_defense')) d *= 1 - t.armor / (t.armor + SIM.armorK * u.dmg);
+      if (!p.has('ignore_defense')) d *= (has(t, 'Defense Up') ? 0.5 : 1) * (has(t, 'Minor Defense Up') ? 0.75 : 1) * (has(t, 'Defense Down') ? 1.5 : 1) * (has(t, 'Minor Defense Down') ? 1.25 : 1);
+      d *= (1 + 0.1 * ((t.fx.Vulnerable || { n: 0 }).n)) * Math.pow(1.2, (t.fx.Exhausted || { n: 0 }).n) * (1 - Math.min(0.9, t.dr / 100));
+      if (!p.has('unblockable') && !has(t, 'Stun') && rnd() * 100 < t.block) { d *= 1 - t.blockAmt / 100; trig(t, 'block', { attacker: u }); }
+      if (has(t, 'Deflect')) { take(t, 'Deflect'); d *= 0.75; } else if (has(t, 'Minor Deflect')) { take(t, 'Minor Deflect'); d *= 0.875; }
+      const dealt = hurt(t, d, u, p); if (dealt > 0) say(`   → ${t.name} −${fmtM(dealt)}${crit ? ' (crit)' : ''}`);
+      if (p.has('drain') || u.drain) heal(u, dealt * (u.drain ? u.drain / 100 : SIM.drain));
+      if (crit) trig(u, 'crit', { tgt: t });
+      if (t.alive && ctx.primary === t && !ctx.isCounter && !p.has('no_counter') && has(t, 'Counter') && u.alive) { take(t, 'Counter'); say(`   ${t.name} counterattacks`);
+        const bp = (t.T.ab.basic || {}).pct || 200; hit(t, u, bp * SIM.counterPct, new Set(), { primary: u, isCounter: true }); trig(t, 'assist_counter', { tgt: u }); }
+      if (t.alive) { trig(t, 'attacked', { attacker: u }); mates(t).filter(m => m !== t).forEach(m => trig(m, 'ally_attacked', { attacker: u, tgt: t })); mates(u).filter(m => m !== u).forEach(m => trig(m, 'enemy_attacked', { tgt: t })); }
+      return dealt; };
+    // ---- do one action line
+    const act = (u, x, step, ctx, p) => { const T = tgts(u, x.tg, step, ctx); const n = x.n || 0;
+      switch (x.v) {
+        case 'attack': case 'bonus_attack': T.forEach(t => { if (t.side !== u.side) hit(u, t, x.pct || 0, p, ctx, !!x.mh); }); break;
+        case 'damage': T.forEach(t => { if (t.side !== u.side) hurt(t, (x.mh ? t.maxHp : u.dmg) * (x.pct || 0) / 100, u, p); }); break;
+        case 'apply': case 'gain': T.forEach(t => (x.e || []).forEach(e => { if (e === 'Barrier') { if (t.side === u.side) t.barrier += u.maxHp * (x.pct || 10) / 100; return; }
+          if (t.side !== u.side) { if (!SIM_POS.has(e)) debuff(u, t, e, x.dur, n || 1, p); } else if (!SIM_NEG.has(e)) buff(t, e, x.dur, n || 1); })); break;
+        case 'heal': T.forEach(t => { if (t.side === u.side) heal(t, (x.mh ? t.maxHp : u.maxHp) * (x.pct || 0) / 100); }); break;
+        case 'barrier': T.forEach(t => { if (t.side === u.side && t.alive) t.barrier += u.maxHp * (x.pct || 0) / 100; }); break;
+        case 'clear': T.forEach(t => { const foe = t.side !== u.side; const es = x.e || []; if (es.includes('*positive') || es.includes('*negative')) clearFx(t, foe ? 'pos' : 'neg', n, u);
+          else es.forEach(e => { if (foe ? !has(t, 'Safeguard') : !has(t, 'Trauma')) delete t.fx[e]; if (e === 'Barrier' && foe) t.barrier = 0; }); }); break;
+        case 'flip': T.forEach(t => flipFx(t, t.side !== u.side ? 'pos' : 'neg', n, u)); break;
+        case 'speedbar_fill': T.forEach(t => { if (t.side === u.side) t.bar = Math.min(100, t.bar + (x.pct || 0)); }); break;
+        case 'speedbar_reduce': T.forEach(t => { if (t.side !== u.side) t.bar = Math.max(0, t.bar - (x.pct || 0)); }); break;
+        case 'energy_gain': T.forEach(t => { if (t.side === u.side) ['special', 'ultimate'].forEach(s => { if (t.T.ab[s]) t.en[s] = Math.min(t.T.ab[s].cost || 9, t.en[s] + (n || 1)); }); }); break;
+        case 'energy_reduce': T.forEach(t => { if (t.side !== u.side) ['special', 'ultimate'].forEach(s => { t.en[s] = Math.max(0, t.en[s] - (n || 1)); }); }); break;
+        case 'revive': { const dead = (u.side === 'atk' ? A : B).filter(m => !m.alive); if (dead.length && (x.tg || []).some(g => g !== 'self')) { const r = dead[Math.floor(rnd() * dead.length)]; r.alive = true; r.hp = r.maxHp * (x.pct || 30) / 100; r.fx = {}; say(`   ${u.name} revives ${r.name}`); trig(r, 'revive', {}); } break; }
+        case 'assist': { const c = mates(u).filter(m => m !== u); if (c.length && ctx.tgt && ctx.tgt.alive) { const m = c[Math.floor(rnd() * c.length)]; const bp = (m.T.ab.basic || {}).pct || 200; say(`   ${m.name} assists`); hit(m, ctx.tgt, bp * SIM.assistPct, new Set(), { primary: ctx.tgt }); } break; }
+        case 'steal': { const t = ctx.tgt; if (t && t.alive && !has(t, 'Safeguard')) Object.keys(t.fx).filter(e => SIM_POS.has(e)).slice(0, n || 1).forEach(e => { const f = t.fx[e]; delete t.fx[e]; buff(u, e, f.dur === Infinity ? 2 : f.dur, f.n); }); break; }
+        case 'shorten': case 'prolong': T.forEach(t => Object.keys(t.fx).forEach(e => { const f = t.fx[e]; if (f.dur === Infinity) return; const neg = SIM_NEG.has(e); if ((x.v === 'shorten') === (t.side === u.side ? neg : !neg)) f.dur = x.v === 'shorten' ? f.dur - (n || 1) : f.dur + (n || 1); if (f.dur <= 0) delete t.fx[e]; })); break;
+        case 'deny': T.forEach(t => (x.e || []).forEach(e => { if (t.side === u.side) t.immune.add(e); else t.immune.add('+' + e); })); break;
+        case 'lose': (x.e || []).forEach(e => take(u, e, n || 99)); break;
+        case 'chain': { if (!x.pct) break; const pr = ctx.tgt, c = foes(u).filter(t => t !== pr); if (!c.length) break; const near = pr ? adj(pr) : [], pool = near.length ? near : c;
+          const t = pool[Math.floor(rnd() * pool.length)]; hit(u, t, x.pct, p, Object.assign({}, ctx, { primary: null }), false); break; }
+        case 'repeat': ctx.rep = Math.max(ctx.rep || 0, x.max ? Math.min(x.max, Math.max(1, (u.fx.Charged || { n: 1 }).n)) : 1); break;
+        case 'transfer': case 'copy': case 'spread': moveFx(u, x, step, ctx); break;
+        case 'summon': { if (!(x.tg || []).includes('enemy_primary') || !ctx.tgt || !ctx.tgt.alive) break; const tids = (step.rf || []).filter(f => f.rel === 'ally' && f.k === 'trait' && !f.neg).map(f => f.id);
+          const c = mates(u).filter(m => m !== u && (!tids.length || tids.some(t => L.hasTrait(m.id, t)))); if (!c.length) break; const m = c[Math.floor(rnd() * c.length)]; say(`   ${m.name} is called to attack`);
+          hit(m, ctx.tgt, (m.T.ab.basic || {}).pct || 200, (m.T.ab.basic || {}).props || new Set(), { primary: ctx.tgt }); break; }
+        case 'mind_control': { if (!ctx.tgt || !ctx.tgt.alive || !(x.tg || []).includes('enemy_primary')) break; const pool = ((x.tg || []).includes('enemy_adjacent') ? adj(ctx.tgt) : foes(u).filter(t => t !== ctx.tgt)).filter(t => !has(t, 'Stun'));
+          pool.slice(0, x.n || 2).forEach(m => { if (!ctx.tgt.alive) return; say(`   ${m.name} is mind-controlled`); hit(m, ctx.tgt, (m.T.ab.basic || {}).pct || 200, new Set(), { primary: ctx.tgt, isCounter: true }); }); break; }
+        default: break; } };
+    const lines = (u, ab, ctx, trigName) => { const p = ab.props; ctx.prevFail = false; const first = !trigName && !u.used.has(ab.slot);
+      ab.steps.forEach(s => { const tr = s.tr || []; if (trigName ? !tr.includes(trigName) || (trigName === 'spawn' && tr.includes('spawn_last')) : !(tr.includes('on_use') || !tr.length || (first && tr.includes('first_use')))) return;
+        if (trigName && trigName.startsWith('hp_')) { const th = +((s.t || '').match(/below\s+(\d+)%/i) || [])[1]; if (th && ctx.below > th) return; }
+        if (!cond(u, s, ctx)) return;
+        if (trigName && trigName.startsWith('hp_')) { const key = sid(s) + ':' + (ctx.hpUnit ? ctx.hpUnit.side + ctx.hpUnit.slot : ''); if (u.once.has(key)) return; u.once.add(key); }
+        const m = perN(u, s); if (m <= 0) return;
+        if (trigName && SIM_LOGT[trigName] && !ctx.logged && (s.a || []).some(x => x.v !== 'stat' && x.v !== 'deny')) { ctx.logged = 1; say(`${u.side === 'atk' ? '⚔' : '🛡'} ${u.name} (${SIM_LOGT[trigName]})`); }
+        (s.a || []).forEach(x => { if (x.v === 'stat') return; if (m > 1 && (x.v === 'heal' || x.v === 'barrier' || ((x.v === 'apply' || x.v === 'gain') && SIM_STACK.has((x.e || [])[0])) || x.v === 'energy_gain' || x.v === 'speedbar_fill'))
+          x = Object.assign({}, x, x.v === 'apply' || x.v === 'gain' || x.v === 'energy_gain' ? { n: (x.n || 1) * m } : { pct: (x.pct || 0) * m }); act(u, x, s, ctx, p); }); });
+      if (!trigName) u.used.add(ab.slot); };
+    let depth = 0;
+    const trig = (u, name, ctx) => { if ((!u.alive && name !== 'death_self') || !u.T.trs.has(name) || depth > 5) return; depth++;
+      ctx = Object.assign({ tgt: ctx && ctx.tgt, primary: null }, ctx || {}); if (!ctx.tgt) ctx.tgt = (ctx.attacker && ctx.attacker.alive && ctx.attacker.side !== u.side ? ctx.attacker : foes(u)[0]) || null;
+      Object.values(u.T.ab).forEach(ab => { if (ab.steps.some(s => (s.tr || []).includes(name))) lines(u, ab, ctx, name); }); depth--; };
+    // static lines: stat changes (self / team allies), stats "against targets with X", and denies that are always on
+    const statics = u => Object.values(u.T.ab).forEach(ab => ab.steps.forEach(s => { if (!(s.tr || []).includes('static')) return; const ctx = { tgt: null }; if (!cond(u, s, ctx)) return;
+      (s.a || []).forEach(x => { if (x.v === 'deny') { act(u, x, s, ctx, ab.props); return; } if (x.v !== 'stat') return; const key = STATK[x.stat]; if (!key) return;
+        const T = tgts(u, x.tg, s, ctx), sg = (x.sign == null ? 1 : x.sign) * Math.abs(x.pct || 0) * perN(u, s);
+        T.forEach(t => { if (x.vs) { t.vs.push({ stat: key, on: x.vs, pct: sg }); return; } if (['crit', 'dodge', 'block', 'drain', 'dr', 'critD'].includes(key)) t[key] += sg; else { t[key] *= 1 + sg / 100; if (key === 'maxHp') t.hp = t.maxHp; } }); }); }));
+    const pick = (u, ab) => { let c = foes(u); if (!c.length) return null; const p = ab ? ab.props : new Set();
+      if (!p.has('ignore_taunt')) { const t = c.filter(x => has(x, 'Taunt')); if (t.length) c = t; } const ns = c.filter(x => !has(x, 'Stealth')); if (ns.length) c = ns;
+      if (p.has('smart_target') || rnd() < (u.side === 'atk' ? (SIM.atkLow != null ? SIM.atkLow : SIM.aiLow) : SIM.aiLow)) return c.reduce((a, b) => (a.hp + a.barrier) <= (b.hp + b.barrier) ? a : b); return c[Math.floor(rnd() * c.length)]; };
+    const tick = u => Object.keys(u.fx).forEach(e => { const f = u.fx[e]; if (f.dur === Infinity) return; f.dur -= 1; if (f.dur <= 0) delete u.fx[e]; });
+    const turnOf = u => {
+      all.forEach(x => { if (x.alive) trig(x, 'turn_any', { attacker: x.side !== u.side ? u : null }); }); trig(u, 'before_turn', {}); if (!u.alive) return;
+      if (has(u, 'Regeneration')) heal(u, u.maxHp * 0.1); if (has(u, 'Minor Regeneration')) heal(u, u.maxHp * 0.05);
+      ['Bleed', 'Minor Bleed'].forEach(b => { const f = u.fx[b]; if (f) { hurt(u, f.n * SIM.bleedPct * (f.src || 1e5) * (b === 'Bleed' ? 1 : 0.5), null, null); trig(u, 'bleed_tick', {}); } });
+      if (!u.alive) return; ['special', 'ultimate'].forEach(s => { const a = u.T.ab[s]; if (a) u.en[s] = Math.min(a.cost || 9, u.en[s] + 1); });
+      if (!u.turns++) trig(u, 'first_turn', {}); trig(u, 'turn_self', {}); foes(u).forEach(f => trig(f, 'turn_enemy', { attacker: u })); mates(u).filter(m => m !== u).forEach(m => trig(m, 'turn_ally', {}));
+      if (!u.alive) return; if (has(u, 'Stun')) { take(u, 'Stun'); say(`T${turn} ${u.name} is stunned`); tick(u); return; }
+      const ab = u.T.ab; const can = s => ab[s] && !has(u, 'Ability Block') && u.en[s] >= (ab[s].cost || 99);
+      const use = can('ultimate') ? ab.ultimate : can('special') ? ab.special : ab.basic; if (!use) { tick(u); return; }
+      const tgt = pick(u, use); if (!tgt) return; const ctx = { tgt, primary: tgt }; say(`T${turn} ${u.side === 'atk' ? '⚔' : '🛡'} ${u.name}: ${use.name} → ${tgt.name}`);
+      trig(u, 'before_attack', { tgt }); if (!u.alive) return; if (!tgt.alive) { tick(u); return; }
+      u.tmp = useMods(u, use, ctx); lines(u, use, ctx);
+      for (let i = 0; i < (ctx.rep || 0) && tgt.alive && u.alive; i++) use.steps.forEach(s => { const tr = s.tr || []; if (tr.length && !tr.includes('on_use')) return; (s.a || []).forEach(a => { if (a.v === 'attack') act(u, a, s, ctx, use.props); }); });
+      u.tmp = null; if (use.slot === 'special' || use.slot === 'ultimate') u.en[use.slot] = 0;
+      mates(u).filter(m => m !== u && has(m, 'Assist Now')).forEach(m => { if (!tgt.alive) return; take(m, 'Assist Now'); say(`   ${m.name} assists`); hit(m, tgt, ((m.T.ab.basic || {}).pct || 200) * SIM.assistPct, new Set(), { primary: tgt }); });
+      trig(u, 'turn_end_self', {}); all.forEach(x => { if (x.alive) trig(x, 'turn_end_any', {}); }); tick(u); };
+    all.forEach(statics); all.forEach(u => { ['spawn', 'match_start', 'until_first_turn'].forEach(n => trig(u, n, {})); }); all.forEach(u => trig(u, 'spawn_last', {}));
+    while (turn < SIM.maxTurns) {
+      if (!A.some(x => x.alive)) return { win: 'def', turns: turn }; if (!B.some(x => x.alive)) return { win: 'atk', turns: turn };
+      let best = null, bt = Infinity; all.forEach(u => { if (!u.alive) return; const t = Math.max(0, 100 - u.bar) / Math.max(1, speedOf(u)); if (t < bt) { bt = t; best = u; } });
+      all.forEach(u => { if (u.alive) u.bar += speedOf(u) * bt; }); best.bar = 0; turn++; turnOf(best); }
+    return { win: 'def', turns: turn, timeout: true }; };
+  const fmtM = v => v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : Math.round(v / 1e3) + 'K';
+  // ---- many battles. atk / def: arrays of character ids in slot order (placement matters for adjacent hits).
+  // opts: atkPow / defPow (total power to scale each side to; default: their power in your roster), room (defense room bonus,
+  // e.g. 0.25 for Reliquary floor 3), runs, seed, log (keep one battle's log)
+  L.simBattle = (atk, def, o) => { o = o || {}; const a = (atk || []).filter(Boolean), d = (def || []).filter(Boolean); if (!a.length || !d.length) return null;
+    const pw = ids => ids.reduce((t, id) => t + (simTpl(id, 'atk').pow || 1e6), 0);
+    const ka = o.atkPow ? o.atkPow / pw(a) : 1, kd = o.defPow ? o.defPow / pw(d) : 1, runs = o.runs || SIM.runs; SEED = o.seed || 12345;
+    let w = 0, turns = 0, aAlive = 0, dAlive = 0, to = 0; const dmg = {}; let sample = null;
+    for (let r = 0; r < runs; r++) { const A = a.map((id, i) => mkUnit(id, 'atk', i, { scale: ka })), B = d.map((id, i) => mkUnit(id, 'def', i, { scale: kd, room: o.room || 0 }));
+      const log = r === 0 && o.log !== false ? [] : null; const res = simRun(A, B, log); if (res.win === 'atk') w++; if (res.timeout) to++; turns += res.turns;
+      aAlive += A.filter(x => x.alive).length; dAlive += B.filter(x => x.alive).length; A.concat(B).forEach(u => { dmg[u.id] = (dmg[u.id] || 0) + u.dmgDone; });
+      if (log) sample = { log, win: res.win, turns: res.turns, timeout: !!res.timeout }; }
+    const mvp = side => (side === 'atk' ? a : d).map(id => ({ id, dmg: dmg[id] / runs })).sort((x, y) => y.dmg - x.dmg);
+    return { runs, win: w / runs, hold: 1 - w / runs, turns: turns / runs, aAlive: aAlive / runs, dAlive: dAlive / runs, timeout: to / runs, atkMvp: mvp('atk'), defMvp: mvp('def'),
+      atkPow: Math.round(pw(a) * ka), defPow: Math.round(pw(d) * kd), sample, rules: SIM.version }; };
+  // what the simulator can't replay yet (shown with results): lines whose action it skips
+  const SIM_DO = new Set(['apply', 'stat', 'attack', 'gain', 'clear', 'deny', 'heal', 'flip', 'speedbar_fill', 'energy_gain', 'chain', 'barrier', 'speedbar_reduce', 'assist', 'bonus_attack', 'lose', 'shorten',
+    'prolong', 'copy', 'summon', 'steal', 'revive', 'repeat', 'transfer', 'spread', 'mind_control', 'damage', 'energy_reduce']);
+  const SIM_TR_NO = new Set(['iso_attack', 'enemy_gains', 'ally_ability', 'enemy_ability', 'summoned']);
+  L.simGaps = ids => { const out = [];
+    (ids || []).filter(Boolean).forEach(id => { const n = L.abilities(id, 'own').reduce((t, x) => t + (x.steps || []).filter(s => !(s.tr || []).includes('forced_attack') &&
+      ((s.a || []).some(a => !SIM_DO.has(a.v)) || (s.tr || []).some(t => SIM_TR_NO.has(t)))).length, 0); if (n) out.push({ id, n }); }); return out; };
+  // the owned character whose stats stand in for one you don't own (null when you own it)
+  L.simStand = id => { const T = simTpl(id, 'atk'); return T.own ? null : (T.stand || null); };
+  // calibration against the counter lists: rated attack lineups vs rated defenses at equal power — a good fit wins more as the
+  // rating rises (▲▲▲ beats it ~20% under power, ⊜ needs even power, ▼▼▼ needs a big edge)
+  L.simCalibrate = (o) => { o = o || {}; if (!C) return null; const rows = []; const lim = o.pairs || 60, runs = o.runs || 40; let k = 0;
+    const pairs = C.pairs.filter((p, i) => (i * 7919) % 13 === (o.slice || 0) % 13);
+    for (const p of pairs) { if (rows.length >= lim) break; const dl = L.specLineup(C.defs[p[0]].spec), al = L.specLineup(C.atts[p[1]].spec);
+      if (!dl || !al || dl.filter(Boolean).length < 5 || al.filter(Boolean).length < 5 || dl.some(id => al.includes(id))) continue;
+      // only lineups you have built (no extrapolating a level-1 character's stats ×20)
+      if (o.built !== false && dl.concat(al).some(id => (L.charPow(id) || 0) < 0.5 * (refs().defRef || 0))) continue;
+      const P = 18e6; const r = L.simBattle(al, dl, { atkPow: P, defPow: P, runs, seed: 7 + k++, log: false, room: o.room || 0 }); if (!r) continue; rows.push({ rating: p[2], win: r.win }); }
+    const by = {}; rows.forEach(x => { (by[x.rating] || (by[x.rating] = [])).push(x.win); });
+    const mean = a => a.reduce((t, v) => t + v, 0) / a.length; const rk = Object.keys(by).map(Number).sort((a, b) => a - b);
+    // rank correlation between rating and win rate
+    const n = rows.length, rx = rows.map(x => x.rating), ry = rows.map(x => x.win), rank = v => { const s = v.map((x, i) => [x, i]).sort((a, b) => a[0] - b[0]); const r = Array(v.length); s.forEach(([, i], j) => r[i] = j); return r; };
+    const ax = rank(rx), ay = rank(ry), mx = mean(ax), my = mean(ay); const cov = ax.reduce((t, v, i) => t + (v - mx) * (ay[i] - my), 0), sx = Math.sqrt(ax.reduce((t, v) => t + (v - mx) ** 2, 0)), sy = Math.sqrt(ay.reduce((t, v) => t + (v - my) ** 2, 0));
+    return { n, rho: sx && sy ? cov / (sx * sy) : 0, byRating: rk.map(r => ({ r, n: by[r].length, win: Math.round(100 * mean(by[r])) })), favoured: Math.round(100 * mean(rows.filter(x => x.rating >= 1).map(x => x.win))), against: Math.round(100 * mean(rows.filter(x => x.rating <= -1).map(x => x.win))) }; };
+
   // v66 speed: the war plan scores the same lineups many times — memoize the pure scorers per data/counters load
   const memo = (fn, keyf) => { const m = new Map(); return function () { if (m.d !== D || m.c !== C) { m.clear(); m.d = D; m.c = C; }
     const k = keyf.apply(null, arguments); if (k == null) return fn.apply(this, arguments); if (m.has(k)) return m.get(k); const v = fn.apply(this, arguments); if (m.size > 40000) m.clear(); m.set(k, v); return v; }; };

@@ -184,6 +184,11 @@ nav.tabs a.on{color:var(--acc)}nav.tabs a.on svg path{fill:rgba(10,132,255,.16)}
 .segc{display:flex;background:rgba(118,118,128,.24);border-radius:9px;padding:2px;margin:4px 0 6px}
 .segc button{flex:1;border:0;background:none;color:var(--tx);font-size:13px;font-weight:500;padding:6px 4px;border-radius:7px;font-family:inherit;white-space:nowrap}
 .segc button.on{background:#636366;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+/* v70 battle sim + pins */
+.simbar{height:8px;border-radius:4px;background:rgba(255,69,58,.35);overflow:hidden;margin-top:8px}.simbar>i{display:block;height:100%;background:#30d158;border-radius:4px}
+.simlog{font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;max-height:420px;overflow:auto;padding:8px 10px;color:#d1d1d6}
+details.simd>summary{list-style:none;cursor:pointer}details.simd>summary::-webkit-details-marker{display:none}
+.pin{border:0;background:none;color:#8e8e93;font-size:19px;padding:0 6px;cursor:pointer;line-height:1;font-family:inherit}.pin.on{color:#ffd60a}
 .segc.sm{margin:0;flex:none}.segc.sm button{padding:6px 6px;font-size:12px}
 .banner{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;background:rgba(255,159,10,.14);border:0;border-radius:12px;color:var(--warn);padding:11px 16px;margin:8px 0 0;font:inherit;text-align:left}
 .banner span{color:var(--tx);font-size:14px}
@@ -703,7 +708,10 @@ const ICON={def:'<svg viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.4c0 4.6-3.1 8.4
   atk:'<svg viewBox="0 0 24 24"><path d="M5 4l8.5 8.5M19 4l-8.5 8.5M4.5 15.5l4 4M19.5 15.5l-4 4M6.5 19.5l-2.5 0 0-2.5M17.5 19.5l2.5 0 0-2.5M5 4h3M5 4v3M19 4h-3M19 4v3"/></svg>',
   browse:'<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.3-3.4 2.8-5.8 6-5.8s5.7 2.4 6 5.8"/><circle cx="17" cy="9" r="2.6"/><path d="M16.2 14.3c2.6.3 4.5 2.6 4.8 5.7"/></svg>',
   more:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="7.6" cy="12" r=".9" class="f"/><circle cx="12" cy="12" r=".9" class="f"/><circle cx="16.4" cy="12" r=".9" class="f"/></svg>'};
-const sn=id=>{if(!id)return '—';const n=L.name(id)||id;return n.length>16?n.replace(/\s*\(.*?\)\s*/g,'').slice(0,16):n};
+const SNF=new Map();const snStrip=n=>n.replace(/\s*\(.*?\)\s*/g,' ').trim();
+const sn=id=>{if(!id)return '—';const n=L.name(id)||id;if(n.length<=16)return n;if(SNF.has(n))return SNF.get(n);let s=snStrip(n);
+  if(s!==n&&D&&D.chars.some(c=>c.id!==id&&(c.n===s||snStrip(c.n||'')===s))){const tag=((n.match(/\(([^)]*)\)/)||[])[1]||'').slice(0,3),room=16-tag.length-3;s=(s.length>room?s.slice(0,room-1).trim()+'…':s)+' ('+tag+')'}
+  s=s.slice(0,16);SNF.set(n,s);return s};
 function toastAct(m,label,fn){const t=$('#toast');t.innerHTML=`${esc(m)} <button class="tact">${esc(label)}</button>`;t.style.display='block';clearTimeout(t._h);
   t.querySelector('.tact').onclick=()=>{t.style.display='none';fn()};t._h=setTimeout(()=>t.style.display='none',5000)}
 // ---- state: room, floor and neighbours per layout; War Tech starts fully unlocked (maxed) until you change it
@@ -978,12 +986,14 @@ function drawSquad(B,i){const M=defModel(),s=M.sq[i];if(!s){xClose();return}cons
   h+=isoPlaceHtml(s);
   // counters
   if(s.ids.length>=3&&L.counters()){const kc=L.knownCounters(s.t,null,src).filter(x=>x.full)[0];if(kc&&kc.counters.length)h+=`<div class="sec">Known counters <span>${esc(kc.name)}</span></div><div class="grp2">${kc.counters.slice(0,6).map(c=>`<div class="row2"><span class="grow"><span class="t">${esc(c.name)}</span><span class="s">${esc(L.R_TXT[c.r]||'')}</span></span><span class="tr ${c.r>=3?'bad':c.r>=1?'warn':''}">${L.R_SYM[c.r]||''}</span></div>`).join('')}</div>`}
+  if(s.ids.length>=3&&L.counters()){const kc=L.knownCounters(s.t,null,src).filter(x=>x.full)[0];if(kc&&kc.counters.length){const rows=kc.counters.slice(0,6).map(c=>({name:c.name,sub:esc(L.R_SYM[c.r]||'')+' '+esc(L.R_TXT[c.r]||''),a:L.specLineup(c.spec).filter(Boolean),d:s.ids})).filter(x=>x.a.length>=3);
+    h+=simListHtml('sq'+i+':'+s.ids.join(','),rows,'def','listed attacks at your power');}}
   // actions
   h+=`<div class="sec">Order &amp; more</div><div class="grp2">${i>0?`<button class="row2" data-mv="-1"><span class="grow t">Move up to ${i}</span></button>`:''}${i<M.slots-1?`<button class="row2" data-mv="1"><span class="grow t">Move down to ${i+2}</span></button>`:''}
     ${s.ids.length?`<button class="row2" id="sqKeep"><span class="grow"><span class="t">Keep when recommending</span><span class="s">Recommend always keeps this squad</span></span><span class="sw${s.keep?' on':''}"></span></button>`:''}
     ${s.ids.length&&s.lean&&(s.lean.lean==='offense'||s.lean.lean==='leans offense')?`<button class="row2" id="sqToAtk"><span class="grow"><span class="t">Move to attack teams</span><span class="s">${s.lean.off} offense vs ${s.lean.def} defense lines in these kits</span></span></button>`:''}
     ${s.ids.length?`<button class="row2" id="sqClr"><span class="grow t bad">${S.sqClr===i?'Tap again to clear this squad':'Clear this squad'}</span></button>`:''}</div>`;
-  B.innerHTML=h;
+  B.innerHTML=h;simWire(B,()=>xDraw());
   B.querySelectorAll('[data-dd]').forEach(e=>e.onclick=()=>openDetail(e.dataset.dd));
   B.querySelectorAll('[data-sqe]').forEach(e=>e.onclick=()=>{S.sqEdit=+e.dataset.sqe;xDraw(true)});
   {const sp=$('#sqPlace');if(sp)sp.onclick=()=>{const pa=L.placeAdvice(s.t);if(pa&&pa.order){sqSet(i,pa.order.map(x=>x||null));toast('Order updated');xDraw()}}}
@@ -1098,6 +1108,59 @@ function openFixes(A){xOpen('Fix attack teams',B=>{B.innerHTML='<div class="empt
   const ap=$('#fxApply');if(ap)ap.onclick=()=>{const prev=S.atk.map(t=>t.slice());S.atk=fx.teams.map(t=>pad5(t));atkSave();xClose();toastAct(fx.changes.length+' swaps made','Undo',()=>{S.atk=prev;atkSave();renderAtk2()})};
   const dp=$('#fxDrop');if(dp)dp.onclick=()=>{const prev=S.atk.map(t=>t.slice());const drop=new Set(mostly.map(u=>u.i));S.atk=S.atk.filter((t,i)=>!drop.has(i));atkSave();xClose();toastAct(drop.size+' teams removed','Undo',()=>{S.atk=prev;atkSave();renderAtk2()})};
 },40)})}
+// ================================================================== v70 battle sim
+// Both sides play on auto (the game's AI). Results are cached per lineup + powers + bonus; lists run one matchup per tick.
+const SIMC=new Map();
+const simKey=(a,d,o)=>a.join(',')+'|'+d.join(',')+'|'+Math.round((o.atkPow||0)/1e4)+'|'+Math.round((o.defPow||0)/1e4)+'|'+(o.room||0)+'|'+(o.runs||L.SIM.runs);
+function simGet(a,d,o,peek){a=(a||[]).filter(Boolean);d=(d||[]).filter(Boolean);if(!a.length||!d.length)return null;const k=simKey(a,d,o);if(SIMC.has(k))return SIMC.get(k);if(peek)return null;
+  const r=L.simBattle(a,d,Object.assign({},o));SIMC.set(k,r);if(SIMC.size>300)SIMC.delete(SIMC.keys().next().value);return r}
+const simPc=v=>Math.round(100*v)+'%';
+const simChip=(v,lab)=>`<span class="chip2 ${v>=0.6?'g':v>=0.4?'o':'r'}">${lab} ${simPc(v)}</span>`;
+// powers: your side at its own power; the enemy at a scouted power, or yours ± edge
+function simPow(a,d,o){const mine=(o.view==='atk'?a:d).filter(Boolean);const my=o.myPow||L.lineupPower(mine).pow||1;const en=Math.round((o.enemyPow||my)*(1+(o.edge||0)/100));
+  return o.view==='atk'?{atkPow:my,defPow:en}:{atkPow:en,defPow:my}}
+const simOpt=(x,view)=>{const P=simPow(x.a,x.d,{view,enemyPow:x.enemyPow||0,myPow:x.myPow||0});return {atkPow:P.atkPow,defPow:P.defPow,room:0}};
+function openSim(a,d,o){S.simA=(a||[]).filter(Boolean);S.simD=(d||[]).filter(Boolean);S.simO=Object.assign({view:'atk',edge:0,room:0},o||{});xOpen('Battle sim',drawSim)}
+function drawSim(B){const a=S.simA,d=S.simD,o=S.simO,X=S.xs;const P=simPow(a,d,o);const opt={atkPow:P.atkPow,defPow:P.defPow,room:(o.room||0)/100};
+  const r=simGet(a,d,opt,true);
+  if(!r){B.innerHTML=`<div class="empty">Simulating ${L.SIM.runs} battles…</div>`;setTimeout(()=>{if(S.xs!==X)return;if(!simGet(a,d,opt)){B.innerHTML='<div class="empty">Each side needs at least one character.</div>';return}xDraw()},30);return}
+  const me=o.view==='def'?r.hold:r.win;
+  const side=(ids,pw,lab)=>`<div class="row2"><span class="grow"><span class="t">${lab} <span class="mut">${fmt(pw)}</span></span><span class="s">${ids.map(id=>esc(L.name(id))).join(' · ')}</span></span></div>`;
+  let h=`<div class="xhero"><b>${o.view==='def'?'Your defense holds':'Your attack wins'} ${simPc(me)}</b><div class="s">${r.runs} battles on auto · about ${Math.round(r.turns)} turns each · attackers left standing ${r.aAlive.toFixed(1)}, defenders ${r.dAlive.toFixed(1)}${r.timeout>=0.05?` · ${simPc(r.timeout)} hit the turn limit (a hold)`:''}</div><div class="simbar"><i style="width:${Math.round(100*me)}%"></i></div></div>`;
+  h+=`<div class="sec">Sides</div><div class="grp2">${side(a,r.atkPow,'⚔ Attack')}${side(d,r.defPow,'🛡 Defense')}</div>`;
+  h+=`<div class="sec">Conditions</div><div class="grp2 pad"><div class="xs mut">${o.enemyPow?`Enemy power vs ${fmt(o.enemyPow)} (${esc(o.enemyLab||'what you entered')})`:'Enemy power vs yours'}</div><div class="segc sm" id="simEdge">${[-20,-10,0,10,20].map(v=>`<button data-v="${v}" class="${(o.edge||0)===v?'on':''}">${v?(v>0?'+':'')+v+'%':o.enemyPow?'As is':'Even'}</button>`).join('')}</div>
+    <div class="xs mut" style="margin-top:6px">War defense bonus (health and damage)</div><div class="segc sm" id="simRoom">${[0,10,20,30].map(v=>`<button data-v="${v}" class="${(o.room||0)===v?'on':''}">${v?'+'+v+'%':'None'}</button>`).join('')}</div></div>`;
+  const mv=l=>l.slice(0,3).map(x=>`${esc(sn(x.id))} <span class="mut">${fmt(Math.round(x.dmg))}</span>`).join(' · ');
+  h+=`<div class="sec">Most damage <span>average per battle</span></div><div class="grp2"><div class="row2"><span class="grow"><span class="t">⚔ ${mv(r.atkMvp)}</span></span></div><div class="row2"><span class="grow"><span class="t">🛡 ${mv(r.defMvp)}</span></span></div></div>`;
+  const st=[...a,...d].map(id=>({id,s:L.simStand(id)})).filter(x=>x.s),gp=L.simGaps([...a,...d]);
+  if(st.length||gp.length)h+=`<div class="note">${st.length?`Not in your roster, so played with a similar character's stats: ${st.map(x=>esc(L.name(x.id))+' ← '+esc(L.name(x.s))).join(', ')}. `:''}${gp.length?`Kit lines the sim can't play yet: ${gp.map(x=>esc(sn(x.id))+' ('+x.n+')').join(', ')}.`:''}</div>`;
+  if(r.sample)h+=`<details class="grp2 simd" id="simLog"><summary class="row2"><span class="grow"><span class="t">One battle, turn by turn</span><span class="s">${r.sample.win==='atk'?'attack wins':'defense holds'} after ${r.sample.turns} turns · ⚔ attacker · 🛡 defender</span></span><span class="chev"></span></summary><div class="simlog">${r.sample.log.map(esc).join('\n')}</div></details>`;
+  const cb=L.SIM.calib;h+=`<div class="foot">Both sides play on auto, like the game's AI: the strongest ability that's ready, mostly into the weakest target it may hit (Taunt forces it, Stealth hides). Stats are your roster's, scaled to the powers above; ISO-8 class effects aren't played.${cb?` Checked on ${cb.n} rated matchups from the counter lists at even power: listed counters won ${cb.fav}% of sims, bad matchups ${cb.against}% — a real but modest signal.`:''} The game doesn't publish its armor, focus-vs-resist or crit formulas, so treat this as a second opinion next to the ratings. A human attacker who picks targets usually beats auto.</div>`;
+  B.innerHTML=h;
+  B.querySelectorAll('#simEdge [data-v]').forEach(b=>b.onclick=()=>{o.edge=+b.dataset.v;xDraw()});
+  B.querySelectorAll('#simRoom [data-v]').forEach(b=>b.onclick=()=>{o.room=+b.dataset.v;xDraw()})}
+// a list of matchups in a sheet or page: one tap runs them all (a few per tick), rows then show the result; tap a row for the battle
+function simListHtml(key,rows,view,note){if(!rows.length)return '';S.simRows=S.simRows||{};S.simRows[key]={rows,view};
+  const res=rows.map(x=>simGet(x.a,x.d,simOpt(x,view),true));const run=S.simRun===key&&(S.simBusy===key||res.every(Boolean));
+  const list=rows.map((x,k)=>({x,k,r:res[k]}));if(run&&res.every(Boolean))list.sort((p,q)=>view==='def'?q.r.hold-p.r.hold:q.r.win-p.r.win);
+  const h=`<div class="sec">Battle sim <span>${note||''}</span></div><div class="grp2">`;
+  if(!run)return h+`<button class="row2" data-simgo="${key}"><span class="grow"><span class="t acc">${view==='def'?'Simulate these attacks on this squad':'Simulate these battles'}</span><span class="s">${rows.length} matchup${rows.length===1?'':'s'} · ${L.SIM.runs} battles each on auto</span></span></button></div>`;
+  return h+list.map(({x,k,r})=>`<button class="row2" data-simr="${k}" data-simk="${esc(key)}"><span class="grow"><span class="t">${esc(x.name)}</span>${x.sub?`<span class="s">${x.sub}</span>`:''}</span>${r?simChip(view==='def'?r.hold:r.win,view==='def'?'holds':'wins'):'<span class="xs mut">…</span>'}</button>`).join('')+`</div>`}
+function simWire(B,redraw){if(!B)return;
+  B.querySelectorAll('[data-simgo]').forEach(b=>b.onclick=()=>{const key=b.dataset.simgo,L0=S.simRows&&S.simRows[key];if(!L0)return;S.simRun=key;S.simBusy=key;const t=b.querySelector('.t');if(t)t.textContent='Simulating…';b.disabled=true;
+    let k=0;const step=()=>{if(S.simRun!==key){S.simBusy=null;return}if(k>=L0.rows.length){S.simBusy=null;redraw();return}const x=L0.rows[k++];simGet(x.a,x.d,simOpt(x,L0.view));if(k%2===0)redraw();setTimeout(step,15)};setTimeout(step,20)});
+  B.querySelectorAll('[data-simr]').forEach(b=>b.onclick=()=>{const L0=S.simRows&&S.simRows[b.dataset.simk];const x=L0&&L0.rows[+b.dataset.simr];if(x)openSim(x.a,x.d,{view:L0.view,enemyPow:x.enemyPow||0,myPow:x.myPow||0,enemyLab:'their power, War Exhausted applied'})})}
+// ---- v70 pinned counters (favourites per enemy defense, Cerebot-style): shown first in Find a counter, listed when nothing is searched
+const pinsGet=()=>{const p=store.get('pins',{});return p&&typeof p==='object'&&!Array.isArray(p)?p:{}};
+const pinKey=f=>{const Cc=L.counters();return f.di!=null&&Cc&&Cc.defs[f.di]?'d:'+Cc.defs[f.di].name:'l:'+L.teamKey(f.lineup)};
+const pinOn=(f,name)=>{const e=pinsGet()[pinKey(f)];return !!(e&&e.at.includes(name))};
+function pinToggle(f,name){const p=pinsGet(),k=pinKey(f),Cc=L.counters();const e=p[k]||(p[k]={def:f.di!=null&&Cc&&Cc.defs[f.di]?Cc.defs[f.di].name:L.baseTeam(f.lineup).label,lineup:f.lineup.slice(0,5),at:[]});
+  if(e.at.includes(name))e.at=e.at.filter(x=>x!==name);else e.at.push(name);const on=e.at.includes(name);if(!e.at.length)delete p[k];store.set('pins',p);return on}
+const pinBtn=(f,name)=>{const on=pinOn(f,name);return `<button class="pin${on?' on':''}" data-pin="${esc(name)}" aria-label="${on?'Unpin':'Pin'} ${esc(name)}" title="${on?'Pinned: shown first for this defense':'Pin as a favourite counter for this defense'}">${on?'★':'☆'}</button>`};
+const pinSort=(arr,nm)=>arr.slice().sort((p,q)=>pinOn(S.af,nm(q))-pinOn(S.af,nm(p)));
+const pinSortK=(arr,nm)=>arr.map((x,k)=>[x,k]).sort((p,q)=>pinOn(S.af,nm(q[0]))-pinOn(S.af,nm(p[0])));
+function pinDash(){const P=pinsGet(),ks=Object.keys(P);if(!ks.length)return '';
+  return `<div class="sec">Pinned counters <span>your favourites per enemy defense</span></div><div class="grp2">${ks.map(k=>`<button class="row2" data-pinl="${esc(k)}"><span class="grow"><span class="t">★ ${esc(P[k].def)}</span><span class="s">${P[k].at.map(esc).join(' · ')}</span></span><span class="chev"></span></button>`).join('')}</div>`}
 function openAtkTeam(i){S.atEdit=null;S.pk=null;xOpen(()=>'T'+(i+1)+' · '+atkName(i),B=>drawAtkTeam(B,i))}
 function drawAtkTeam(B,i){const A=atkModel(),s=A.st[i];if(!s){xClose();return}const t=pad5(S.atk[i]);const defSet=new Set(A.defIds);
   const others=new Set();S.atk.forEach((x,j)=>{if(j!==i)(x||[]).forEach(id=>id&&others.add(id))});
@@ -1119,8 +1182,10 @@ function drawAtkTeam(B,i){const A=atkModel(),s=A.st[i];if(!s){xClose();return}co
   if(per.length){const sh=S.atAll?per:per.slice(0,12);h+=`<div class="sec">Beats <span>${per.length} listed defenses · wins up to</span></div><div class="grp2">${sh.map(x=>`<div class="row2"><span class="grow"><span class="t">${esc(x.def)}</span><span class="s">${esc(L.R_TXT[x.r]||'')}</span></span><span class="tr">${L.R_SYM[x.r]} <span class="mut">${x.reach?fmt(x.reach):''}</span></span></div>`).join('')}${per.length>12&&!S.atAll?`<button class="row2" id="atAll"><span class="grow t acc">Show all ${per.length}</span></button>`:''}</div>
     <div class="foot">"wins up to" = the enemy defense power this team should still beat at that rating (from your power). Enemy power in war includes their floor bonus.</div>`}
   else if(L.counters())h+=`<div class="foot">No community counter-list entry matches this lineup yet, so wins can’t be listed.</div>`;
+  if(per.length&&t.filter(Boolean).length>=3){const Cc=L.counters();const rows=per.slice(0,6).map(x=>({name:x.def,sub:esc(L.R_SYM[x.r]||'')+' '+esc(L.R_TXT[x.r]||''),a:t,d:Cc?L.specLineup(Cc.defs[x.di].spec).filter(Boolean):[]})).filter(x=>x.d.length>=3);
+    h+=simListHtml('at'+i+':'+t.join(','),rows,'atk','vs listed defenses, even power');}
   h+=`<div class="grp2" style="margin-top:18px"><button class="row2" id="atDel"><span class="grow t bad">${S.atDelC===i?'Tap again to remove this team':'Remove this team'}</span></button></div>`;
-  B.innerHTML=h;
+  B.innerHTML=h;simWire(B,()=>xDraw());
   B.querySelectorAll('[data-dd]').forEach(e=>e.onclick=()=>openDetail(e.dataset.dd));
   $('#atUse').onclick=()=>{const k=L.teamKey(S.atk[i]);if(S.atkUsed.has(k))S.atkUsed.delete(k);else S.atkUsed.add(k);store.set('atkUsed',[...S.atkUsed]);xDraw()};
   const al=$('#atAll');if(al)al.onclick=()=>{S.atAll=true;xDraw()};
@@ -1164,17 +1229,20 @@ function atkFindHtml(A){const f=S.af||(S.af={});f.lineup=f.lineup||[];const C0=L
     ${f.lineup.length?`<div class="chips" style="margin-top:8px">${f.lineup.map(id=>`<button class="chip" data-afx="${id}">${esc(L.name(id))} ×</button>`).join('')}<button class="chip" id="afClr">Clear</button></div>`:''}
     <div class="row" style="gap:8px;margin-top:8px"><input id="afPow" inputmode="decimal" placeholder="Their power in war" value="${f.pow?fmt(f.pow):''}" style="flex:1;min-width:0"><div class="segc sm" id="afExh" title="War Exhausted stacks on that defense (−20% each)">${[0,1,2,3,4].map(n=>`<button data-x="${n}" class="${(f.exh||0)===n?'on':''}">${n?'Ex'+n:'Fresh'}</button>`).join('')}</div></div></div>`;
   if(!C0)return h+`<div class="note">Loading the counter lists…</div>`;
-  if(!f.lineup.length)return h+`<div class="foot">Type the enemy team (e.g. Spider-Society) or add their characters one by one. You'll see your ready teams that beat it — strongest first, so your first try scores the most — teams you could still build from free characters, and a kit read of every ready team when the lists don't cover it. Add the power shown in war to check yours is enough; Ex1–Ex4 = War Exhausted stacks on that defense (−20% each).</div>`;
+  if(!f.lineup.length)return h+pinDash()+`<div class="foot">Type the enemy team (e.g. Spider-Society) or add their characters one by one. You'll see your ready teams that beat it — strongest first, so your first try scores the most — teams you could still build from free characters, and a kit read of every ready team when the lists don't cover it. Add the power shown in war to check yours is enough; Ex1–Ex4 = War Exhausted stacks on that defense (−20% each).</div>`;
   const okTxt=x=>x.ok==null?'':x.ok?` <span class="ok2">✓ ${fmt(x.pow)} ≥ ${fmt(x.need)}</span>`:` <span class="bad2">✗ needs ${fmt(x.need)}</span>`;
   const title=cf?cf.def:f.lineup.length>=2?L.baseTeam(f.lineup).label:L.name(f.lineup[0]);
   h+=`<div class="xhero"><b>${esc(title)}</b><div class="s">${f.pow?`counts as ${fmt(L.exhaustedPow(f.pow,f.exh||0))}${f.exh?' after Exhausted':''}`:'add their power to check yours'}</div></div>`;
   const listed=cf&&(cf.ready.length||cf.build.length||cf.cant.length);
-  if(listed){h+=`<div class="sec">Your ready teams <span>community lists</span></div><div class="grp2">${cf.ready.map(x=>`<div class="row2"><span class="sqn">T${x.i+1}</span><span class="grow" data-at="${x.i}"><span class="t">${esc(atkName(x.i))} <span class="mut">${L.R_SYM[x.r]}</span></span><span class="s">${esc(L.R_TXT[x.r])}${x.four?' · 4 of 5 '+esc(x.as):''}${okTxt(x)}</span></span><button class="cap" data-use="${x.i}">Use</button></div>`).join('')||`<div class="row2"><span class="grow s">None of your ready teams is listed against it.</span></div>`}</div>`;
-    if(cf.build.length)h+=`<div class="sec">Build from free characters</div><div class="grp2">${cf.build.map((x,k)=>`<div class="row2"><span class="grow"><span class="t">${esc(x.name)} <span class="mut">${L.R_SYM[x.r]}</span></span><span class="s">${x.team.map(id=>esc(sn(id))).join(', ')}${okTxt(x)}</span></span><button class="cap" data-bk="${k}">Add</button></div>`).join('')}</div>`;
-    if(cf.cant.length)h+=`<div class="sec">Listed counters you can’t field</div><div class="grp2">${cf.cant.map(x=>`<div class="row2"><span class="grow"><span class="t">${esc(x.name)} <span class="mut">${L.R_SYM[x.r]}</span></span><span class="s">${x.missing.length?'missing '+esc(x.missing.join(', ')):'its characters are on defense or in your teams'}</span></span></div>`).join('')}</div>`}
+  if(listed){h+=`<div class="sec">Your ready teams <span>community lists</span></div><div class="grp2">${pinSort(cf.ready,x=>x.as).map(x=>`<div class="row2"><span class="sqn">T${x.i+1}</span><span class="grow" data-at="${x.i}"><span class="t">${esc(atkName(x.i))} <span class="mut">${L.R_SYM[x.r]}</span></span><span class="s">${esc(L.R_TXT[x.r])}${x.four?' · 4 of 5 '+esc(x.as):''}${okTxt(x)}</span></span>${pinBtn(f,x.as)}<button class="cap" data-use="${x.i}">Use</button></div>`).join('')||`<div class="row2"><span class="grow s">None of your ready teams is listed against it.</span></div>`}</div>`;
+    if(cf.build.length)h+=`<div class="sec">Build from free characters</div><div class="grp2">${pinSortK(cf.build,x=>x.name).map(([x,k])=>`<div class="row2"><span class="grow"><span class="t">${esc(x.name)} <span class="mut">${L.R_SYM[x.r]}</span></span><span class="s">${x.team.map(id=>esc(sn(id))).join(', ')}${okTxt(x)}</span></span>${pinBtn(f,x.name)}<button class="cap" data-bk="${k}">Add</button></div>`).join('')}</div>`;
+    if(cf.cant.length)h+=`<div class="sec">Listed counters you can’t field</div><div class="grp2">${pinSort(cf.cant,x=>x.name).map(x=>`<div class="row2"><span class="grow"><span class="t">${esc(x.name)} <span class="mut">${L.R_SYM[x.r]}</span></span><span class="s">${x.missing.length?'missing '+esc(x.missing.join(', ')):'its characters are on defense or in your teams'}</span></span>${pinBtn(f,x.name)}</div>`).join('')}</div>`}
   else h+=`<div class="note">${cf?'The counter lists have no attack entries for this defense.':'This lineup isn’t in the counter lists.'} Below: a kit read of your ready teams instead.</div>`;
   if(f.lineup.length>=3){const kr=L.kitRead(f.lineup,S.atk,A.st).slice(0,listed?5:8);
     if(kr.length)h+=`<div class="sec">Kit read <span>abilities vs abilities, max kits</span></div><div class="grp2">${kr.map(x=>`<div class="row2"><span class="sqn">T${x.i+1}</span><span class="grow" data-at="${x.i}"><span class="t">${esc(atkName(x.i))}</span><span class="s ${x.label==='kit favors you'?'ok2':x.label==='close'?'':'bad'}">${x.label} · ${x.risk}</span></span><button class="cap" data-use="${x.i}">Use</button></div>`).join('')}</div><div class="foot">Kit read = how the attacker's war-offense lines line up against the defense's war-defense lines (the Matchup engine). It ignores power — use it when the lists are silent.</div>`}
+  if(f.lineup.length>=3){const ep=f.pow?L.exhaustedPow(f.pow,f.exh||0):0;const rows=S.atk.map((t,i)=>({t,i})).filter(x=>x.t.filter(Boolean).length>=4&&!S.atkUsed.has(L.teamKey(x.t))).slice(0,12)
+      .map(x=>({name:'T'+(x.i+1)+' · '+atkName(x.i),sub:x.t.filter(Boolean).map(id=>esc(sn(id))).join(', '),a:x.t,d:f.lineup,enemyPow:ep}));
+    h+=simListHtml('af:'+f.lineup.join(',')+':'+ep,rows,'atk',ep?'your teams vs '+fmt(ep)+' power':'your teams, even power');}
   S._cf=cf;return h}
 function wireAtkFind(A){const f=S.af||(S.af={});const q=$('#afQ');
   if(q)attachSuggest(q,s0=>[...L.defSearch(s0,8).map(x=>({g:x.byc?'Defenses with that character':'Enemy defenses',lab:x.name,sub:x.base&&x.base!==x.name?x.base:'',key:'d:'+x.di})),
@@ -1186,6 +1254,9 @@ function wireAtkFind(A){const f=S.af||(S.af={});const q=$('#afQ');
   $$('#afExh button').forEach(b=>b.onclick=()=>{f.exh=+b.dataset.x;renderAtk2()});
   $$('#atkBox2 [data-use]').forEach(b=>b.onclick=()=>{const ii=+b.dataset.use;S.atkUsed.add(L.teamKey(S.atk[ii]));store.set('atkUsed',[...S.atkUsed]);renderAtk2();toastAct('T'+(ii+1)+' used','Undo',()=>{S.atkUsed.delete(L.teamKey(S.atk[ii]));store.set('atkUsed',[...S.atkUsed]);renderAtk2()})});
   $$('#atkBox2 [data-at]').forEach(b=>b.onclick=()=>openAtkTeam(+b.dataset.at));
+  $$('#atkBox2 [data-pin]').forEach(b=>b.onclick=e=>{e.stopPropagation();const on=pinToggle(f,b.dataset.pin);toast(on?'Pinned for this defense':'Unpinned');renderAtk2()});
+  $$('#atkBox2 [data-pinl]').forEach(b=>b.onclick=()=>{const P=pinsGet(),e=P[b.dataset.pinl];if(!e)return;const Cc=L.counters();f.lineup=e.lineup.slice();f.di=b.dataset.pinl.startsWith('d:')&&Cc?Cc.defs.findIndex(d=>d.name===e.def):L.defMatch(f.lineup);if(f.di<0)f.di=L.defMatch(f.lineup);renderAtk2()});
+  simWire($('#atkBox2'),()=>renderAtk2());
   $$('#atkBox2 [data-bk]').forEach(b=>b.onclick=()=>{const x=S._cf.build[+b.dataset.bk];S.atk.push(pad5(x.team));atkSave();toast(x.name+' added as T'+S.atk.length);renderAtk2()});
 }
 
@@ -2362,8 +2433,12 @@ function renderMatchup(){
   k+=`<details class="pdet" data-mo="roles"${mOp('roles')}><summary class="sm">Role comparison · you cover ${rd}, they cover ${ra}</summary><table class="tbl"><tr><th>Role</th><th>Defense</th><th>Attacker</th></tr>${rows}</table></details>`;
   const ad=m.attackerDenies.filter(x=>x.affected.length).length,dd=m.defenseDenies.filter(x=>x.affected.length).length;
   h+=mRow('kit','How the kits interact',`${answers.length} answer${answers.length===1?'':'s'} · ${ad} block${ad===1?'':'s'} on you`,k,'mKit');
+  {const ap0=L.lineupPower(att),ep0=ap0.unowned.length?0:ap0.pow;const rs=simGet(S.att,S.team,simOpt({a:S.att,d:S.team,enemyPow:ep0},'def'),true);
+    h+=mRow('sim','Battle sim',rs?`holds ${simPc(rs.hold)} of ${rs.runs}`:`${L.SIM.runs} battles on auto`,`<div class="xs mut" style="margin-bottom:6px">Plays this fight out on auto, the way the game's AI does, ${L.SIM.runs} times: your roster's stats, the attacker at ${ep0?'its power':'your power'}.</div><button class="btn sm" id="simGoM">${rs?'Open the battle sim':'Simulate this matchup'}</button>`,'mSim');
+    S._simM={ep:ep0};}
   if(S.plan.some(t=>t.some(Boolean))){const np=S.plan.filter(t=>t.some(Boolean)).length;h+=mRow('rank','Best plan team vs this attacker',`rank your ${np}`,`<button class="btn sm" id="rankPlan">Rank my ${S.plan.length} plan teams</button><div id="rankOut"></div>`,'mRank')}
   O.innerHTML=h;mWireOpen(O);
+  {const sg=$('#simGoM');if(sg)sg.onclick=()=>openSim(S.att,S.team,{view:'def',enemyPow:(S._simM||{}).ep||0,enemyLab:'that lineup in your roster'})}
   $('#mVHelp').onclick=()=>openHelp(null,'Matchup verdict');
   const rb=$('#rankPlan');if(rb)rb.onclick=()=>{rb.disabled=true;rb.textContent='Ranking…';setTimeout(()=>{
     const thr={};L.planThreats(S.plan,S.att,srcState()).forEach(x=>thr[x.i]=x);
@@ -2720,8 +2795,9 @@ function renderInfo(){
   ${L.counters()?`<p class="sm"><b>Community counters.</b> Matchup and Plan use war counter lists from ${L.counters().meta.sources.map(x=>`<a href="${esc(x.url)}" style="color:var(--acc)">${esc(x.name)}</a> (read ${esc(x.fetched)})`).join(', ')} — team names and punch ratings only; credit to their authors. ${L.counters().defs.length} defenses, ${L.counters().pairs.length} counters.</p>`:''}
   ${L.warMeta()?`<p class="sm"><b>Official war stats.</b> Hold % / win % come from Scopely's own War meta (marvelstrikeforce.com → War: top 1,000 defense and offense lineups, read ${esc(L.warMeta().fetched)}). "≈" = pooled over lineups sharing 4 of 5 characters.</p>`:''}
   <p><button class="btn sm" id="infoHelp">How the scores work</button></p>
-  <p class="sm"><b>Version</b> v69 · <a href="https://msf-defense-lab.netlify.app" style="color:var(--acc)">msf-defense-lab.netlify.app</a></p>
+  <p class="sm"><b>Version</b> v70 · <a href="https://msf-defense-lab.netlify.app" style="color:var(--acc)">msf-defense-lab.netlify.app</a></p>
   <details class="grp"><summary>What's new</summary><div class="in sm">
+  <p><b>v70</b> <b>Battle sim + pinned counters.</b> A battle simulator plays a fight out on auto the way the game's AI does (strongest ready ability, mostly into the weakest target it may hit; Taunt, Stealth, Speed Bar, energy, buffs and debuffs, counters, assists, revives) — 160 times per matchup with your roster's stats. Open it from Matchup, a defense squad (vs its listed counters), an attack team (vs the defenses it beats) or Find a counter (your teams vs the enemy, at their scouted power). Each battle sheet has the enemy-power and war-bonus controls, who does the damage, and one battle turn by turn. Checked on 326 rated matchups: listed counters win 55% of sims, bad ones 43% — a modest signal, so it sits next to the ratings, not over them · Pin favourite counters with ☆ in Find a counter: pinned ones come first and are listed when nothing is searched · Short names keep a tag when two characters would read the same (Ms. Marvel (Cla)).</p>
   <p><b>v69</b> <b>Dec 6 roster + key players.</b> Roster updated to your Dec 6 official pull (TCP 587.8M, 50 characters changed: Kang, Doctor Doom, Cyclops (Mighty), Hobgoblin…; Knull now Raider, Riot Striker) · every team now knows its key players — the one whose line sets the member count (Kahhori, Gilgamesh, Nova…), the engine (Ms. Marvel (Classic), Blade (Mighty), Living Mummy…), anyone named in teammates’ kits, community cores (Winter Guard’s trio), the only Taunt / healer / reviver — and its flex members, the ones the community lists and your own plans take out for a plug (Venom for Sym6, Wasp / Ironheart for A-Force, Elsa for Brimstone, War Machine for Liberty, Captain Britain / Mr. Fantastic for Illuminati…) · plugs only take flex slots when a team has them (core with a higher bar), never a key player; the only Taunt goes only for a Taunter (Iron Monger → Odin) · a free key player comes back into their team (Kahhori back in A-Force for Jessica Jones) · squad and attack screens tag each member KEY / core / flex with the reason, the Full kit section lists them, and Replace warns before you swap out a key player.</p>
   <p><b>v68</b> <b>Synergies, placement, ISO by action.</b> Every character on your squad and attack cards shows the game’s green synergy number (how many of the others’ abilities its traits switch on) — no need to tap; tap a portrait in a squad for the in-game “Synergies Activated” screen, plus what switches its own abilities on · each squad shows its full-kit member requirement (“needs 5 Timeless Eternals — 5 of 5 here”) with the lines that need it · placement: the Taunter on an edge so splash reaches one ally, beside it whoever counters / reacts when hit / tanks best, healers and revivers away from it · ISO by what each character does (assists, counters and debuffers without Focus → Skirmisher; hits all → Raider; high Health → Striker, max 2; Taunter → Fortifier; one Healer; your class stays if it’s close — switching restarts the level) · plugs: all free plugs placed together for the biggest total gain (Blue Marvel → Brimstone, Super Skrull → Daring Warrior), and free attack plugs join attack teams that then beat more (Quasar → Liberty for War Machine, +5 targets).</p>
   <p><b>v67</b> <b>Kits come first.</b> A team whose kit needs all 5 members (lines like “with 4 TIMELESS ETERNAL allies”) is never broken up for a plug — plugs only take a slot the kit doesn’t need (Savage Land and Winter Guard work with 4, Symbiote Six with 3), unless the plug brings most of what the switched-off lines did; squad chips show “kit off · needs 5” when a lineup breaks one · free plugs replace only a weak link, never a working piece (Blue Marvel → Savage Land for Ka-Zar) · Attack: 4 members of a listed team keep that team’s targets (Liberty ×4 + Quasar still beats everything Liberty does), marked “4 of 5”.</p>
