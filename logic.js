@@ -3694,7 +3694,7 @@
   const landOf = a => { let v = LANDC.get(a); if (v != null) return v; const P = new Set(a.S.flatMap(s => s.p || [])); v = P.has('unresistable') ? 1 : P.has('extra_focus') ? IMP.landF : IMP.land; LANDC.set(a, v); return v; };
   const ONEC = new WeakMap(); const oneAlly = st => { let v = ONEC.get(st); if (v == null) { v = ONE_ALLY_RE.test(st.t || ''); ONEC.set(st, v); } return v; };
   /** value of one evaluated line (from L.teamLines) in its team: {v, self, ally, foe, to:{id: v}, open, cont, slot} — null when nothing */
-  L.lineValue = (l, team, mode, sup) => { if (!l || !l.s || l.locked) return null; const st = l.s, a = l.a; mode = mode === 'off' ? 'off' : 'def';
+  L.lineValue = (l, team, mode, sup, log) => { if (!l || !l.s || l.locked) return null; const st = l.s, a = l.a; mode = mode === 'off' ? 'off' : 'def';
     const on = mode === 'off' ? L.offActive(st) : !!st.def; if (!on) return null;
     const rel = lineRel(l, sup); const O = lineOcc(st, a); const out = { v: 0, self: 0, ally: 0, foe: 0, to: {}, open: O.open, cont: O.cont, slot: a.s, rel };
     if (!rel || (!O.occ && !O.cont)) return out;
@@ -3703,16 +3703,16 @@
       let pv = actPer(x, o); if (!pv) return; if (x.v !== 'stat') pv *= per; if (x.ch) pv *= Math.min(100, x.ch) / 100;
       const occ = O.cont ? (isStat ? 1 : 0.8) : (isStat && O.occ ? Math.min(1, 0.4 * O.occ) : O.occ);
       let eachV = pv * occ * rel * blk;
-      if ((x.v === 'apply' || x.v === 'gain') && eachV > 0 && o.base) eachV = Math.min(eachV, o.base * (x.v !== 'stat' ? per : 1) * IMP.cover * rel * blk);
-      const tg = x.tg || [];
-      if (x.v === 'summon') { out.self += eachV; out.v += eachV; return; } // a summon is one more body, wherever it lands
-      if (tg.some(isFoe)) { const n = foeReach(x); out.foe += eachV * n; out.v += eachV * n; return; }
+      let capped = false; if ((x.v === 'apply' || x.v === 'gain') && eachV > 0 && o.base) { const cap = o.base * (x.v !== 'stat' ? per : 1) * IMP.cover * rel * blk; if (eachV > cap) { eachV = cap; capped = true; } }
+      const tg = x.tg || []; const lg = (side, n, to) => { if (log) log.push({ x, pv, occ, rel, blk, per, eachV, side, n, to, capped }); };
+      if (x.v === 'summon') { out.self += eachV; out.v += eachV; lg('summon', 1); return; } // a summon is one more body, wherever it lands
+      if (tg.some(isFoe)) { const n = foeReach(x); out.foe += eachV * n; out.v += eachV * n; lg('foe', n); return; }
       const one = oneAlly(st) && tg.some(t => /^ally|^allies/.test(t));
       if (team && team.filter(Boolean).length > 1) { let rec = L.recipients({ id: l.id, l, x }, team); if (tg.includes('summon')) out.self += eachV;
-        if (one) { const oth = [...rec].filter(m => m !== l.id); if (oth.length > 1) { const sh = eachV / oth.length; rec = new Set([...rec].filter(m => m === l.id)); out.v += eachV; out.ally += eachV; oth.forEach(m => { out.to[m] = (out.to[m] || 0) + sh; }); } }
+        if (one) { const oth = [...rec].filter(m => m !== l.id); if (oth.length > 1) { const sh = eachV / oth.length; rec = new Set([...rec].filter(m => m === l.id)); out.v += eachV; out.ally += eachV; oth.forEach(m => { out.to[m] = (out.to[m] || 0) + sh; }); lg('one', 1, oth); } }
         rec.forEach(m => { if (m === l.id) out.self += eachV; else { out.ally += eachV; out.to[m] = (out.to[m] || 0) + eachV; } });
-        out.v += eachV * (rec.size + (tg.includes('summon') ? 1 : 0)); return; }
-      const n = one ? (tg.includes('self') ? 2 : 1) : ownReachGuess(x, l.id); out.self += eachV * Math.min(1, n); out.ally += eachV * Math.max(0, n - 1); out.v += eachV * n; });
+        out.v += eachV * (rec.size + (tg.includes('summon') ? 1 : 0)); if (rec.size) lg('own', rec.size + (tg.includes('summon') ? 1 : 0), [...rec]); return; }
+      const n = one ? (tg.includes('self') ? 2 : 1) : ownReachGuess(x, l.id); out.self += eachV * Math.min(1, n); out.ally += eachV * Math.max(0, n - 1); out.v += eachV * n; lg('own', n); });
     return out; };
   /** the whole team's impact: {total, self, ally, foe, open, passive, by:{id: v}, gives:{id: v}, gets:{id: v}, lines:[{l, r}]} (cached) */
   L.teamImpact = (team, lens, mode) => { const t = (team || []).slice(0, 5); const lines = L.teamLines(t, lens || 'own', null, mode === 'off' ? 'off' : undefined); const sup = support(t, lines);
@@ -3726,14 +3726,33 @@
   /** what affects X in this team, biggest first: direct effects that land on X (buffs, heals, stats, revives, Speed Bar,
    *  energy…) and X's own lines each teammate switches on (unlock), sets up / feeds (setup) or scales (scale) — the part that
    *  makes X itself stronger, not what X hands on to others. onlyFrom: just that teammate. -> [{from, kind, v, l, label}] */
+  // v73: who makes each of X's conditional lines work. A team bonus ("with 3+ BRIMSTONE allies", "if Hulk is an ally") is
+  // shared by the teammates who meet it (each gets value ÷ how many), a per-ally line by the allies it counts, and a line that
+  // needs an effect on the target / on X by whoever supplies it (a third of the value, split). Stable: a fifth Brimstone
+  // member doesn't make the bonus vanish from the map just because no single member is needed any more.
+  const traitsOk = (m, tids) => tids.some(t => L.hasTrait(m, t));
+  const suppliers = (E, k, X, t, lens) => { const lines = L.teamLines(t, lens); const out = new Set();
+    lines.forEach(l => { if (!l.s || l.locked || l.id === X || !(l.ev.st === 'active' || l.ev.st === 'enemy')) return; (l.s.a || []).forEach(x => { if (x.neg) return; const foe = (x.tg || []).some(isFoe);
+      if (k === 'target_state') { if (foe && ((['apply', 'spread', 'transfer'].includes(x.v) && (x.e || []).includes(E)) || (x.v === 'flip' && x.dir === 'pos2neg'))) out.add(l.id); }
+      else if (!foe && ['apply', 'gain', 'prolong'].includes(x.v) && (x.e || []).includes(E) && L.recipients({ id: l.id, l, x }, t).has(X)) out.add(l.id); }); });
+    return [...out]; };
+  const condContrib = (l, t, lens) => { const X = l.id, mates = t.filter(m => m && m !== X); const out = [];
+    (l.s.co || []).forEach(c => { const k = c.split(':')[0], rest = c.indexOf(':') >= 0 ? c.slice(c.indexOf(':') + 1) : '';
+      if (k === 'threshold' || k === 'per') { const parts = rest.split('|'); const names = k === 'threshold' ? parts[1] : parts[0], unit = k === 'threshold' ? parts[2] : parts[1];
+        if (k === 'per' && !/all(y|ies)/i.test(unit || '')) return; const neg = /^non-/i.test(names || '');
+        const tids = splitNames(String(names || '').replace(/^non-/i, '').replace(/^(?:non-summoned|non-minion)\s+/i, '')).map(L.traitIdOf).filter(Boolean);
+        const ids = mates.filter(m => !tids.length || (neg ? !traitsOk(m, tids) : traitsOk(m, tids))); if (ids.length) out.push({ ids, kind: k === 'threshold' ? 'unlock' : 'scale', f: 1 }); }
+      else if (k === 'if_ally') { const ref = (l.s.rf || []).filter(f => f.k === 'char' && f.rel === 'ally').map(f => f.id); const tids = rest ? splitNames(rest.replace(/\s+is an?$/i, '')).map(L.traitIdOf).filter(Boolean) : [];
+        const ids = mates.filter(m => ref.includes(m) || (tids.length && traitsOk(m, tids))); if (ids.length) out.push({ ids, kind: 'unlock', f: 1 }); }
+      else if (k === 'target_state' || k === 'self_state') { const E = rest.split('|')[0]; const ids = suppliers(E, k, X, t, lens); if (ids.length) out.push({ ids, kind: 'setup', f: 1 / 3 }); } });
+    const tot = out.reduce((a, g) => a + g.f, 0); if (tot > 1) out.forEach(g => { g.f /= tot; }); return out; };
+  /** what affects X in this team, biggest first: direct effects that land on X (buffs, heals, stats, revives, Speed Bar,
+   *  energy…), X's own lines a teammate makes work — team bonuses (unlock), per-ally scaling (scale), effects X's lines need
+   *  (setup) — and conflicts. onlyFrom: just that teammate. -> [{from, kind, v, l, label}] */
   L.impactOn = (team, X, lens, onlyFrom) => { lens = lens || 'own'; const t = (team || []).slice(0, 5); if (!X || !t.includes(X)) return []; const I = L.teamImpact(t, lens); const out = [];
     I.lines.forEach(({ l, r }) => { if (l.id === X || !r.to[X] || (onlyFrom && l.id !== onlyFrom)) return; out.push({ from: l.id, kind: 'direct', v: r.to[X], l, label: L.lineGist(l.s) }); });
-    const base = ownVal(t, lens, X);
-    t.forEach((Y, i) => { if (!Y || Y === X || (onlyFrom && Y !== onlyFrom)) return; const t2 = t.slice(); t2[i] = null; const w = ownVal(t2, lens, X);
-      base.forEach(({ l, r }, k) => { const o = w.get(k), on0 = !!(o && o.r.rel); let d, kind;
-        if (!on0) { d = r.v; kind = 'unlock'; } else { d = (r.self + r.foe) - (o.r.self + o.r.foe); kind = o.r.rel < r.rel - 1e-6 ? 'setup' : 'scale'; }
-        if (d < 0.05) return;
-        out.push({ from: Y, kind, v: d, l, label: (kind === 'unlock' ? 'switches on: ' : kind === 'setup' ? 'sets up: ' : 'scales: ') + L.lineGist(l.s) }); }); });
+    I.lines.forEach(({ l, r }) => { if (l.id !== X || r.v <= 0.05) return; condContrib(l, t, lens).forEach(g => { const v = g.f * r.v / g.ids.length; if (v < 0.05) return;
+      g.ids.forEach(Y => { if (onlyFrom && Y !== onlyFrom) return; out.push({ from: Y, kind: g.kind, v, l, label: (g.kind === 'unlock' ? 'switches on: ' : g.kind === 'setup' ? 'sets up: ' : 'scales: ') + L.lineGist(l.s) }); }); }); });
     L.interactions(t, lens).forEach(k => { if (k.kind === 'conflict' && k.to === X && k.from !== X && (!onlyFrom || k.from === onlyFrom)) out.push({ from: k.from, kind: 'conflict', v: -3, l: k.ref, label: k.label }); });
     return out.sort((a, b) => b.v - a.v); };
   /** what X does for each teammate (mirror of impactOn) -> [{to, kind, v, l, label}] */
@@ -3796,6 +3815,267 @@
     if (!hit) return 0.35; const r = hit.r; const v = (k.kind === 'support' || k.kind === 'aura') ? (r.to[k.to] || 0) / IMP.refTo : r.v / IMP.refLine;
     return Math.max(0.35, Math.min(2.5, v)); };
 
+  // ================================================================== v73 TEAM WORKSHOP (Andrew, Dec 8 07:16)
+  // "The design of each individual team to be tricky to the attacker and get maximum wins by the best use of kits with the
+  // built characters you have … surprise factor … non-traditional combinations … We need a section for you to explain why the
+  // characters go together — what calculations make them seem good." Everything here reads one lineup and answers:
+  //   who does what for whom (L.matrix), why it works with the math (L.lineMath, L.stacks, L.lasting, L.teamRules, L.gamePlan),
+  //   what changes when one member changes (L.teamDiff), and what to try next (L.ideasSlot / L.ideasRank: stand-ins for team
+  //   bonuses, stackers, scaler protection, kit over power, standalones, opening, off-the-list lineups), plus how the lineup
+  //   holds against its listed counters in the battle sim (L.counterList / L.stdLineup + L.simBattle).
+  const f2 = v => (Math.round(v * 100) / 100).toString(), f1x = v => Math.abs(v) >= 10 ? String(Math.round(v)) : (Math.round(v * 10) / 10).toString();
+  const pad5w = t => { const a = (t || []).slice(0, 5); while (a.length < 5) a.push(null); return a; };
+  const TRIG_TXT = { turn_self: 'on its turn', turn_end_self: 'at its turn end', before_turn: 'before its turn', before_attack: 'before it attacks', turn_any: 'on any turn',
+    turn_end_any: 'at the end of any turn', turn_enemy: 'on enemy turns', turn_ally: 'on ally turns', kill: 'on a kill', death_self: 'when it dies', death_ally: 'when an ally dies',
+    death_enemy: 'when an enemy dies', death_any: 'on any death', crit: 'on a crit', assist_counter: 'on assist / counter', ally_attacked: 'when an ally is attacked', attacked: 'when attacked',
+    enemy_attacked: 'when an enemy is attacked', hp_self: 'at a health threshold', hp_ally: 'when an ally drops low', hp_enemy: 'when an enemy drops low', revive: 'on revive', dodge: 'on dodge',
+    block: 'on block', ally_ability: 'when an ally uses an ability', enemy_ability: 'when an enemy uses an ability', forced_attack: 'when forced to attack', iso_attack: 'ISO-8 attack',
+    bleed_tick: 'when Bleed ticks', first_use: 'the first use', enemy_gains: 'when enemies gain buffs', ally_gains: 'when allies gain effects', summoned: 'when summoned', on_effect: 'on an effect', first_turn: 'on its first turn' };
+  // when a basic / special / ultimate fires: the energy schedule behind L.slotUses
+  const useTxt = a => { if (a.s === 'basic') return 'whenever special / ultimate are not ready, plus counters and assists'; const en = a.en != null ? a.en : (a.s === 'special' ? 4 : 6), se = a.se != null ? a.se : 0;
+    return `costs ${en}, starts with ${se}${se >= en ? ' → ready turn 1' : ` → ready turn ${en - se + 1}`}`; };
+  /** how often a line happens, in words: {occ, open, cont, parts:[[why, number]]} */
+  L.occParts = (st, a) => { const O = lineOcc(st, a); const parts = []; const tr = st.tr || [];
+    if (O.open) parts.push(['opening — happens before the attacker moves, everyone still up (×' + IMP.open + ')', IMP.open]);
+    tr.forEach(t => { const k = t.split(':')[0]; if (OPEN_TR.has(k) || k === 'static') return;
+      if (k === 'on_use') { const u = L.slotUses(a.c)[a.s] || 0; parts.push([`${a.s} used ~${f2(u)}× a fight (${useTxt(a)})`, u]); }
+      else { const n = TRIG_OCC[k] != null ? TRIG_OCC[k] : 0.8; parts.push([`${TRIG_TXT[k] || k.replace(/_/g, ' ')} ~${f2(n)}× a fight`, n]); } });
+    if (O.cont) parts.push(['always on, all fight', 1]);
+    if ((st.p || []).some(p => p === 'once_per_match' || p === 'once_per_war')) parts.push(['once per match', 0.85]);
+    if (GATED_RE.test(st.t || '') || (st.co || []).includes('self_state:Charged')) parts.push(['spends Charged — about as often as it has it (≤1.5)', 1.5]);
+    return { occ: O.occ, open: O.open, cont: O.cont, parts }; };
+  /** how reliably, in words: [[why, factor]] (same rules as the value) */
+  L.relParts = (l, sup) => { const out = []; const st = l.s, ev = l.ev || {};
+    if (ev.st === 'enemy') out.push(['needs the attacker to do something', 0.55]); else if (ev.st && ev.st !== 'active') out.push(['switched off — ' + (ev.why || ev.st), 0]);
+    (st.co || []).forEach(c => { const k = c.split(':')[0], rest = c.slice(c.indexOf(':') + 1).split('|')[0];
+      if (k === 'chance') out.push([`${Math.min(100, +rest || 50)}% chance`, Math.min(100, +rest || 50) / 100]);
+      else if (k === 'target_state') { const ok = sup && (sup.foe.has(rest) || (rest === 'Defense Down' && sup.foe.has('*negative'))); out.push([`needs ${rest} on the target${ok ? ' — the team applies it' : ''}`, ok ? 0.9 : 0.6]); }
+      else if (k === 'self_state') { const ok = sup && sup.own[l.id] && sup.own[l.id].has(rest); out.push([`needs ${rest} on itself${ok ? ' — it gets it here' : ''}`, ok ? 0.9 : 0.6]); }
+      else if (k === 'hp_state') out.push(['needs a health condition', 0.55]); else if (k === 'else_branch') out.push(['one of two branches', 0.6]);
+      else if (k === 'count_generic') out.push(['needs a count of something', 0.85]); else if (k === 'target_trait') out.push([`only vs ${rest} targets`, 0.45]); });
+    const b = IMP.block[l.a.s]; if (b != null && b < 1) out.push([l.a.s === 'basic' ? 'Stun can stop it' : 'Stun or Ability Block can stop it', b]);
+    return out; };
+  // one action in plain words: "Revive Once (40% health)", "+20% Max Health", "clear all positive effects"…
+  const actLabel = x => { const es = (x.e || []).filter(e => !e.startsWith('*')), n = x.n, p = x.pct != null ? Math.abs(x.pct) : null, all = n != null && n >= 99;
+    switch (x.v) {
+      case 'apply': case 'gain': return (n > 1 && !all ? n + ' ' : '') + es.join(', ') + (x.dur > 1 ? ` (${x.dur} turns)` : '') + (es.includes('Revive Once') && p ? ` (${p}% health)` : '');
+      case 'stat': return `${x.sign < 0 ? '−' : '+'}${p || 0}% ${x.stat}${(x.vs || []).length ? ' (vs ' + x.vs.join(', ') + ')' : ''}`;
+      case 'clear': case 'steal': case 'copy': return `${x.v} ${all ? 'all' : n || 1} ${(x.e || []).map(e => e === '*positive' ? 'positive effects' : e === '*negative' ? 'negative effects' : e).join(', ')}`;
+      case 'flip': return `flip ${all ? 'all' : n || ''} ${x.dir === 'neg2pos' ? 'negative → positive' : 'positive → negative'}`.replace(/\s+/g, ' ');
+      case 'heal': return `heal ${p || 20}%`; case 'barrier': return `Barrier ${p || 20}%`; case 'revive': return `revive (${p || 30}% health)`;
+      case 'speedbar_fill': return `Speed Bar +${p || 20}%`; case 'speedbar_reduce': return `Speed Bar −${p || 20}%`;
+      case 'energy_gain': return `+${n || 1} energy`; case 'energy_reduce': return `−${n || 1} energy`; case 'assist': return `call ${n || 1} assist`;
+      case 'attack': case 'chain': return `${x.v} ${p || 100}%`; case 'deny': return `can't gain ${[...(x.e || []), ...(x.what || []).map(w => w.replace(/_/g, ' '))].join(', ')}`;
+      case 'summon': return 'summon'; case 'mind_control': return 'mind control'; default: return x.v.replace(/_/g, ' ');
+    } };
+  L.actLabel = actLabel;
+  /** the math behind one line's value in this team: {v, r, occ:{parts}, rel:[[why, f]], acts:[{what, per, n, side, each, total, capped}]} */
+  L.lineMath = (l, team, lens) => { const t = pad5w(team); const lines = L.teamLines(t, lens || 'own'); const sup = support(t, lines); const log = [];
+    const r = L.lineValue(l, t, 'def', sup, log); if (!r) return null;
+    return { v: r.v, r, occ: L.occParts(l.s, l.a), rel: L.relParts(l, sup), land: landOf(l.a),
+      acts: log.map(e => ({ what: actLabel(e.x), per: e.pv, n: e.n, side: e.side, each: e.eachV, total: e.eachV * e.n, capped: e.capped, x: e.x, to: e.to })) }; };
+  /** one-line formula for an action: "Revive Once (40% health) 10 each × 4 allies × 1.25 opening × 1 = 50" */
+  L.mathTxt = (m, a) => { const side = a.side === 'foe' ? (a.n === 1 ? 'enemy' : 'enemies') : a.side === 'summon' ? 'summon' : (a.n === 1 ? 'ally' : 'allies');
+    const occ = m.occ.open && !m.occ.parts.some(p => !/^opening/.test(p[0])) ? IMP.open : (m.occ.cont ? 1 : m.occ.occ);
+    return `${a.what}: ${f2(a.per)} each × ${f2(a.n)} ${side} × ${f2(occ)} how often × ${f2(m.r.rel * (IMP.block[m.r.slot] != null ? IMP.block[m.r.slot] : 1))} how reliably${a.capped ? ' (capped: the same buff can’t stack forever)' : ''} = ${f1x(a.total)}`; };
+  // ---- what a line does, as keys (for "does this character replace what the 4th member gave?")
+  const sigKeys = (x, side) => { const s = side === 'foe' ? 'foe' : 'own', es = (x.e || []);
+    switch (x.v) {
+      case 'deny': return [...es.map(e => `deny:${s}:${e}`), ...(x.what || []).map(w => `deny:${s}:${w}`)];
+      case 'apply': case 'gain': return es.filter(e => !e.startsWith('*')).map(e => `${s === 'foe' ? 'debuff' : 'buff'}:${e}`);
+      case 'stat': return [`stat:${s}:${x.stat}`];
+      case 'clear': case 'steal': case 'copy': case 'flip': return [s === 'foe' ? 'strip:enemy buffs' : 'cleanse'];
+      case 'attack': case 'chain': case 'bonus_attack': case 'repeat': case 'damage': case 'damage_mod': return ['damage'];
+      default: return [`${x.v}:${s}`];
+    } };
+  const SIG_WORD = k => { const [a, b, c] = k.split(':');
+    if (a === 'deny') return b === 'foe' ? `enemies can't gain ${String(c).replace(/_/g, ' ')}` : `immune to ${String(c).replace(/_/g, ' ')}`;
+    if (a === 'buff') return b; if (a === 'debuff') return b + ' on enemies'; if (a === 'stat') return (b === 'foe' ? 'enemy ' : '') + c;
+    return { 'strip:enemy buffs': 'strips enemy buffs', cleanse: 'cleanses', damage: 'damage' }[k] || k.replace(/_/g, ' ').replace(':own', '').replace(':foe', ' (enemies)'); };
+  L.sigWord = SIG_WORD;
+  /** signature of a set of evaluated lines {key: value} (value = impact) */
+  L.lineSig = (ls, team, lens) => { const t = pad5w(team); const lines = L.teamLines(t, lens || 'own'); const sup = support(t, lines); const sig = {};
+    (ls || []).forEach(l => { const log = []; L.lineValue(l, t, 'def', sup, log); log.forEach(e => { const ks = sigKeys(e.x, e.side); ks.forEach(k => { sig[k] = (sig[k] || 0) + e.eachV * e.n / ks.length; }); }); });
+    return sig; };
+  /** how much of `lost` the signature `got` covers: exact keys fully, same family (all denies, all buffs, all stats) at half */
+  L.sigCover = (lost, got) => { const tot = Object.values(lost).reduce((a, b) => a + Math.max(0, b), 0); if (!tot) return { f: 0, hit: [] };
+    let c = 0; const hit = [], restL = {}, restG = {}; const fam = k => k.split(':').slice(0, 2).join(':');
+    Object.entries(lost).forEach(([k, v]) => { if (v <= 0) return; const g = got[k] || 0, m = Math.min(v, g); c += m; if (m > 0.05) hit.push(k); if (v - m > 0) restL[fam(k)] = (restL[fam(k)] || 0) + v - m; });
+    Object.entries(got).forEach(([k, v]) => { const used = Math.min(v, lost[k] || 0); if (v - used > 0) restG[fam(k)] = (restG[fam(k)] || 0) + v - used; });
+    Object.entries(restL).forEach(([f, v]) => { c += 0.5 * Math.min(v, restG[f] || 0); });
+    return { f: Math.min(1, c / tot), hit }; };
+  // ---- what every member receives, by kind (stats as %, protective effects, heals) — for stacks and lasting power
+  const RECV_FX = new Set(['Revive Once', 'Deathproof', 'Defense Up', 'Minor Defense Up', 'Regeneration', 'Immunity', 'Safeguard', 'Deflect', 'Evade', 'Counter', 'Taunt', 'Stealth', 'Barrier']);
+  const received = (team, lens) => { const t = pad5w(team); const I = L.teamImpact(t, lens); const R = {};
+    const put = (m, k, e) => { ((R[m] = R[m] || {})[k] = R[m][k] || []).push(e); };
+    I.lines.forEach(({ l, r }) => { const st = l.s; const always = r.cont || r.open; const per = (st.co || []).some(c => c.startsWith('per:')) ? perMult(st, l.id, t) : 1;
+      (st.a || []).forEach(x => { if (x.neg || (x.tg || []).some(isFoe)) return; const rec = t.filter(Boolean).length > 1 ? L.recipients({ id: l.id, l, x }, t) : new Set([l.id]);
+        const one = oneAlly(st) && (x.tg || []).some(q => /^ally|^allies/.test(q));
+        rec.forEach(m => { const share = one && m !== l.id ? 1 / Math.max(1, [...rec].filter(z => z !== l.id).length) : 1;
+          if (x.v === 'stat' && (x.sign == null || x.sign > 0)) put(m, 'stat:' + x.stat, { from: l.id, pct: (x.pct || 0) * per * share, always: always && !(st.co || []).some(c => /state|hp_|else|chance/.test(c)), l });
+          else if (x.v === 'heal' || x.v === 'barrier' || x.v === 'revive') put(m, x.v, { from: l.id, pct: (x.pct || 20) * share, always, l });
+          else if ((x.v === 'gain' || x.v === 'apply') && (x.e || []).length) (x.e || []).forEach(e => { if (RECV_FX.has(e)) put(m, 'fx:' + e, { from: l.id, n: x.n || 1, pct: x.pct, always, l, share }); }); }); }); });
+    return R; };
+  /** stats that stack: [{stat, members:{id:{total, always, src:[{from, pct, always}]}}, sources, best}] — Apocalypse's and Super Skrull's
+   *  Max Health on the same ally add up (+20% + +25% = +45%) */
+  L.stacks = (team, lens) => { const R = received(team, lens); const S = {};
+    Object.entries(R).forEach(([m, kinds]) => Object.entries(kinds).forEach(([k, arr]) => { if (!k.startsWith('stat:')) return; const stat = k.slice(5);
+      const o = (S[stat] = S[stat] || { stat, members: {}, from: new Set() }); const tot = arr.reduce((a, z) => a + z.pct, 0), alw = arr.filter(z => z.always).reduce((a, z) => a + z.pct, 0);
+      o.members[m] = { total: tot, always: alw, src: arr }; arr.forEach(z => o.from.add(z.from)); }));
+    return Object.values(S).map(o => { const vals = Object.values(o.members).map(z => z.total); return { stat: o.stat, members: o.members, sources: o.from.size, best: Math.max(...vals), reach: vals.length,
+      stacked: Object.values(o.members).filter(z => new Set(z.src.map(q => q.from)).size > 1).length }; })
+      .sort((a, b) => (b.stacked - a.stacked) || (b.best * b.reach * (STATV[b.stat] || 2) - a.best * a.reach * (STATV[a.stat] || 2))); };
+  // ---- kits that get better over time (Hulk: gains Charged when attacked, +10% Damage and Armor per Charged)
+  const RAMPC = new Map(); const RECUR = new Set(['attacked', 'turn_self', 'turn_any', 'turn_end_any', 'turn_end_self', 'ally_attacked', 'turn_enemy', 'turn_ally', 'death_ally', 'death_enemy', 'death_any', 'kill', 'crit', 'enemy_attacked', 'hp_self', 'assist_counter', 'dodge', 'block', 'enemy_ability', 'ally_ability']);
+  const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  L.ramp = id => { if (RAMPC.d !== D) { RAMPC.clear(); RAMPC.d = D; } if (RAMPC.has(id)) return RAMPC.get(id);
+    const steps = []; (D.ab[id] || []).filter(a => a.k === 'standard').forEach(a => a.S.forEach(s => { if (s.def) steps.push({ s, a }); }));
+    const res = new Map(); let perm = null;
+    steps.forEach(({ s }) => { const tr = (s.tr || []).map(t => t.split(':')[0]); if (!tr.some(k => RECUR.has(k))) return;
+      (s.a || []).forEach(x => { if ((x.v === 'gain' || x.v === 'apply') && !(x.tg || []).some(isFoe)) (x.e || []).forEach(e => { if (!e.startsWith('*') && (STACKY.has(e) || /up to a maximum/i.test(s.t || ''))) if (!res.has(e)) res.set(e, s); }); });
+      if (!perm && /for the rest of the (?:match|battle)|permanently/i.test(s.t || '') && (s.a || []).some(x => x.v === 'stat' || x.v === 'gain')) perm = s; });
+    const scal = steps.filter(({ s }) => [...res.keys()].some(e => new RegExp('(?:per|for each) ' + reEsc(e), 'i').test(s.t || '') || (s.co || []).some(c => c.startsWith('per:') && c.includes(e))));
+    const on = !!(scal.length || perm); const gain = scal.length ? [...res.entries()].find(([e]) => scal.some(({ s }) => new RegExp('(?:per|for each) ' + reEsc(e), 'i').test(s.t || '') || (s.co || []).some(c => c.includes(e)))) : null;
+    const o = { on, res: gain ? gain[0] : null, how: gain ? L.lineGist(gain[1]) : perm ? L.lineGist(perm) : '', pay: scal.slice(0, 2).map(({ s }) => L.lineGist(s)) };
+    RAMPC.set(id, o); return o; };
+  /** lasting power per member: Max Health / Damage Reduction / Armor stacked, effective-health ×, revive / Deathproof / heal sources,
+   *  and whether it is a scaler that needs time */
+  L.lasting = (team, lens) => { const t = pad5w(team), R = received(t, lens); const out = {};
+    t.filter(Boolean).forEach(m => { const k = R[m] || {}; const sum = key => (k[key] || []).filter(z => z.always).reduce((a, z) => a + z.pct, 0);
+      const hp = sum('stat:Max Health') + sum('stat:Health'), dr = Math.min(80, sum('stat:Damage Reduction')), ar = sum('stat:Armor');
+      const src = key => [...new Set((k[key] || []).map(z => z.from))];
+      out[m] = { hp, dr, armor: ar, ehp: (1 + hp / 100) / (1 - dr / 100), revive: src('fx:Revive Once').concat(src('revive')), deathproof: src('fx:Deathproof'), heal: src('heal'), barrier: src('barrier').concat(src('fx:Barrier')),
+        defUp: src('fx:Defense Up'), ramp: L.ramp(m) }; });
+    return out; };
+  /** team rules: for each team with 2+ members here, the lines that need a member count (on / off) and what dropping one costs */
+  L.teamRules = (team, lens) => { lens = lens || 'own'; const t = pad5w(team), ids = t.filter(Boolean), lines = L.teamLines(t, lens); const out = [];
+    const cnt = {}; ids.forEach(id => (D.byId[id].tr || []).forEach(tid => { const tr = D.traits[tid]; if (tr && tr.cat === 'Traits') cnt[tid] = (cnt[tid] || 0) + 1; }));
+    const I = L.teamImpact(t, lens); const val = new Map(I.lines.map(x => [x.l, x.r.v]));
+    Object.entries(cnt).filter(([, n]) => n >= 2).forEach(([tid, n]) => { const req = [], per = [];
+      lines.forEach(l => { if (!l.s || l.locked || !l.s.def) return; (l.s.co || []).forEach(c => {
+        if (c.startsWith('per:')) { const [names, unit] = c.slice(4).split('|'); if (/all(y|ies)/i.test(unit || '') && !/^non-/i.test(names || '') && splitNames(names || '').map(L.traitIdOf).includes(tid) && !per.some(q => q.l === l)) per.push({ l, v: val.get(l) || 0 }); return; }
+        if (!c.startsWith('threshold:')) return; const [need, names, unit] = c.slice(10).split('|');
+        const tids = splitNames(names || '').map(L.traitIdOf).filter(Boolean); if (!tids.includes(tid)) return; const al = /all(y|ies)/i.test(unit || '');
+        req.push({ l, members: (+need || 0) + (al ? 1 : 0), on: l.ev.st === 'active' || l.ev.st === 'enemy', v: val.get(l) || 0 }); }); });
+      if (!req.length && !per.length) return;
+      const lv = {}; req.forEach(q => { const g = (lv[q.members] = lv[q.members] || { members: q.members, lines: [], v: 0, on: q.on }); g.lines.push(q); g.v += q.v; g.on = g.on && q.on; });
+      const mem = ids.filter(id => L.hasTrait(id, tid)).sort((a, b) => L.charPow(a) - L.charPow(b)); const drop = mem[0];
+      let lost = null; if (drop) { const t2 = t.slice(); t2[t.indexOf(drop)] = null; const I2 = L.teamImpact(t2, lens); const v2 = new Map(I2.lines.map(x => [x.l.id + '|' + x.l.a.n + '|' + x.l.i, x.r.v]));
+        const offL = I.lines.filter(x => x.l.id !== drop && (v2.get(x.l.id + '|' + x.l.a.n + '|' + x.l.i) || 0) < x.r.v - 0.05).map(x => ({ l: x.l, d: x.r.v - (v2.get(x.l.id + '|' + x.l.a.n + '|' + x.l.i) || 0) })).sort((a, b) => b.d - a.d);
+        lost = { id: drop, others: offL.reduce((a, z) => a + z.d, 0), own: I.by[drop] || 0, lines: offL, sig: L.lineSig(offL.map(z => z.l), t, lens) }; }
+      out.push({ tid, name: L.prettyTeam(tid), n, levels: Object.values(lv).sort((a, b) => a.members - b.members), per: per.sort((a, b) => b.v - a.v), drop: lost }); });
+    return out.sort((a, b) => b.n - a.n); };
+  /** who gives what to whom: cell[from>to] = {v, es:[impactOn entries]}, own (self part of own lines), foe (on the attackers) */
+  L.matrix = (team, lens, filt) => { lens = lens || 'own'; const t = pad5w(team), ids = t.filter(Boolean); const cell = {}; const I = L.teamImpact(t, lens); let max = 0;
+    ids.forEach(X => { L.impactOn(t, X, lens).forEach(e => { if (filt && e.l && e.l.s && !filt(e.l.s, e.l.a ? e.l.a.s : '')) return; const k = e.from + '>' + X;
+      const c = (cell[k] = cell[k] || { v: 0, es: [] }); c.v += e.v; c.es.push(e); }); });
+    Object.values(cell).forEach(c => { if (c.v > max) max = c.v; });
+    const own = {}, foe = {}; I.lines.forEach(({ l, r }) => { if (filt && !filt(l.s, l.a.s)) return; own[l.id] = (own[l.id] || 0) + r.self; foe[l.id] = (foe[l.id] || 0) + r.foe; });
+    return { ids, cell, own, foe, max }; };
+  /** what changed between two lineups (a → b): score / impact deltas, interactions gained / lost, lines switched on / off, jobs */
+  L.teamDiff = (a, b, lens) => { lens = lens || 'own'; const A = pad5w(a), B = pad5w(b); const sa = L.teamScore(A, lens), sb = L.teamScore(B, lens);
+    const ma = L.matrix(A, lens), mb = L.matrix(B, lens); const keys = new Set([...Object.keys(ma.cell), ...Object.keys(mb.cell)]); const ch = [];
+    keys.forEach(k => { const va = ma.cell[k] ? ma.cell[k].v : 0, vb = mb.cell[k] ? mb.cell[k].v : 0; if (Math.abs(vb - va) < 0.3) return; const [f, to] = k.split('>');
+      const cc = vb > va ? (mb.cell[k] || ma.cell[k]) : (ma.cell[k] || mb.cell[k]); const top = cc ? cc.es.slice().sort((x, y) => Math.abs(y.v) - Math.abs(x.v))[0] : null; ch.push({ from: f, to, d: vb - va, was: va, now: vb, label: top ? top.label : '' }); });
+    ch.sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+    const cov = t => new Set(L.coverage(t, lens).filter(c => c.who.length).map(c => c.name)); const ca = cov(A), cb = cov(B);
+    return { score: sb.score - sa.score, kit: sb.kit - sa.kit, imp: sb.imp.total - sa.imp.total, open: sb.imp.open - sa.imp.open, passive: sb.imp.passive - sa.imp.passive,
+      off: sb.s.dormant - sa.s.dormant, links: ch, jobsGot: [...cb].filter(x => !ca.has(x)), jobsLost: [...ca].filter(x => !cb.has(x)),
+      in: B.filter(x => x && !A.includes(x)), out: A.filter(x => x && !B.includes(x)), a: sa, b: sb }; };
+  // ---- ideas: per slot, candidates screened cheaply then scored for real, then sorted into the kinds of idea Andrew described
+  const sharedTeams = (id, rest) => (D.byId[id].tr || []).filter(t => { const tr = D.traits[t]; return tr && tr.cat === 'Traits' && rest.some(m => m && L.hasTrait(m, t)); }).length;
+  const LOSTC = new Map(), SOLOC = new Map(); const tkw = t => (t || []).slice(0, 5).map(x => x || '').join(',');
+  /** what leaving slot i empty switches off in the OTHER members' lines (team bonuses, ally-needing lines): {v, sig, lines, rule} */
+  L.lostBy = (team, i, lens) => { lens = lens || 'own'; const t = pad5w(team), out = t[i]; if (!out) return null; if (LOSTC.d !== D || LOSTC.c !== C) { LOSTC.clear(); SOLOC.clear(); LOSTC.d = D; LOSTC.c = C; }
+    const k = tkw(t) + '|' + i + '|' + lens; if (LOSTC.has(k)) return LOSTC.get(k); const t3 = t.slice(); t3[i] = null;
+    const I = L.teamImpact(t, lens), I3 = L.teamImpact(t3, lens), v3 = new Map(I3.lines.map(x => [x.l.id + '|' + x.l.a.n + '|' + x.l.i, x.r.v]));
+    const offL = I.lines.filter(x => x.l.id !== out && (v3.get(x.l.id + '|' + x.l.a.n + '|' + x.l.i) || 0) < x.r.v - 0.05).map(x => ({ l: x.l, d: x.r.v - (v3.get(x.l.id + '|' + x.l.a.n + '|' + x.l.i) || 0) })).sort((a, b) => b.d - a.d);
+    const rule = L.teamRules(t, lens).find(r => L.hasTrait(out, r.tid)) || null;
+    const o = { v: offL.reduce((a, z) => a + z.d, 0), sig: offL.length ? L.lineSig(offL.map(z => z.l), t, lens) : {}, lines: offL, rule }; if (LOSTC.size > 2000) LOSTC.clear(); LOSTC.set(k, o); return o; };
+  /** a character's own signature, alone (cheap screen for stand-ins) */
+  L.soloSig = (id, lens) => { lens = lens || 'own'; if (LOSTC.d !== D || LOSTC.c !== C) { LOSTC.clear(); SOLOC.clear(); LOSTC.d = D; LOSTC.c = C; } const k = id + '|' + lens; if (SOLOC.has(k)) return SOLOC.get(k);
+    const t = pad5w([id]); const o = L.lineSig(L.teamImpact(t, lens).lines.map(x => x.l), t, lens); SOLOC.set(k, o); return o; };
+  /** candidate pool for a lineup (ids): built characters (own lens) not in the team and not excluded, offense kits only when asked */
+  L.ideaPool = (team, lens, opts) => { opts = opts || {}; const ex = new Set([...(opts.exclude || []), ...pad5w(team).filter(Boolean)]);
+    return D.chars.filter(c => !ex.has(c.id) && (lens === 'max' || c.owned) && (opts.offense || !L.isOffenseChar(c.id)) && (!opts.only || opts.only.has(c.id))).map(c => c.id); };
+  /** score every good candidate for slot i (empty or replacing its member): [{id, i, out, score, d, kit, sc}] best first */
+  L.ideasSlot = (team, i, lens, opts) => { opts = opts || {}; lens = lens || 'own'; const t = pad5w(team), out = t[i], rest = t.filter((m, j) => m && j !== i);
+    const base = L.teamScore(t, lens); const pool = opts.pool || L.ideaPool(t, lens, opts); const avgP = rest.length ? rest.reduce((a, m) => a + L.charPow(m), 0) / rest.length : L.defRef();
+    const quick = id => { const ci = L.charImpact(id, lens); const pf = lens === 'max' ? 1 : Math.pow(Math.max(0.15, Math.min(1.2, L.charPow(id) / Math.max(1, avgP))), 0.6);
+      return Math.sqrt(Math.max(1, ci.v)) * pf * (1 + 0.25 * sharedTeams(id, rest)) + (L.plugTier(id) ? 3 : 0); };
+    const kp = id => { const ci = L.charImpact(id, lens); return ci.ally + ci.open; };
+    const ranked = pool.map(id => ({ id, q: quick(id) })).sort((a, b) => b.q - a.q); const pick = new Set(ranked.slice(0, opts.k || 26).map(z => z.id));
+    const keep = new Set(); pool.filter(id => lens !== 'max' && L.charPow(id) < 0.6 * avgP).sort((a, b) => kp(b) - kp(a)).slice(0, 6).forEach(id => { pick.add(id); keep.add(id); });
+    pool.filter(id => L.plugTier(id) && (lens === 'max' || L.charPow(id) >= 0.5 * avgP)).forEach(id => pick.add(id));
+    const lost = out && opts.standin !== false ? L.lostBy(t, i, lens) : null;
+    if (lost && lost.v >= 3) pool.filter(id => lens === 'max' || L.charPow(id) >= 0.45 * avgP).map(id => ({ id, f: L.sigCover(lost.sig, L.soloSig(id, lens)).f })).filter(z => z.f >= 0.2).sort((a, b) => b.f - a.f).slice(0, 8).forEach(z => { pick.add(z.id); keep.add(z.id); });
+    const res = []; pick.forEach(id => { const t2 = t.slice(); t2[i] = id; const sc = L.teamScore(t2, lens); res.push({ id, i, out, score: sc.score, d: sc.score - base.score, kit: sc.kitRaw - base.kitRaw, sc, keep: keep.has(id) }); });
+    return res.sort((a, b) => b.d - a.d); };
+  /** sort evaluated swaps into ideas with reasons: {best, standin, stack, scaler, kitpow, standalone, opening} each [{…, tags, why}] */
+  L.ideasRank = (team, evals, lens) => { lens = lens || 'own'; const t = pad5w(team), ids = t.filter(Boolean); const base = L.teamScore(t, lens);
+    const rules = L.teamRules(t, lens), lastI = L.lasting(t, lens), st0 = L.stacks(t, lens); const stSrc = {}; st0.forEach(s => { Object.entries(s.members).forEach(([m, z]) => { (stSrc[s.stat] = stSrc[s.stat] || {})[m] = z.total; }); });
+    const avgP = ids.length ? ids.reduce((a, m) => a + L.charPow(m), 0) / ids.length : L.defRef(); const listed = L.counters && L.counters() ? (lineup => L.knownCounters(lineup, null, {}).some(k => k.full)) : (() => false);
+    const out = { best: [], standin: [], stack: [], scaler: [], kitpow: [], standalone: [], opening: [], surprise: [] };
+    (evals || []).forEach(e => { if (!e || e.d < -40) return; const t2 = t.slice(); t2[e.i] = e.id; const tags = [], why = []; const I2 = L.teamImpact(t2, lens);
+      const mine = I2.lines.filter(x => x.l.id === e.id); const myV = mine.reduce((a, x) => a + x.r.v, 0), myOpen = mine.filter(x => x.r.open).reduce((a, x) => a + x.r.v, 0);
+      // stand-in: the member out takes team-bonus lines with it — how much of those same effects does the newcomer bring back?
+      const lost = e.out ? L.lostBy(t, e.i, lens) : null;
+      if (lost && lost.v >= 3) { const cv = L.sigCover(lost.sig, L.lineSig(mine.map(x => x.l), t2, lens)); e.cover = cv.f; e.lostV = lost.v; e.rule = lost.rule ? lost.rule.name : '';
+        if (cv.f >= 0.25) { tags.push('stand-in'); const rn = lost.rule ? `${lost.rule.name} drops to ${lost.rule.n - 1}` : `without ${L.name(e.out)}`;
+          why.push(`${rn}: ${f1x(lost.v)} of the others' lines switch off; ${L.name(e.id)} brings ${Math.round(cv.f * 100)}% of the same effects back (${cv.hit.slice(0, 3).map(SIG_WORD).join(', ') || 'similar effects'})`); } }
+      // stacking: % stats the newcomer adds on top of what others already give the same allies
+      const R2 = received(t2, lens); const add = [];
+      Object.entries(R2).forEach(([m, kinds]) => Object.entries(kinds).forEach(([k, arr]) => { if (!k.startsWith('stat:')) return; const stat = k.slice(5); const mineP = arr.filter(z => z.from === e.id).reduce((a, z) => a + z.pct, 0);
+        if (mineP > 0 && arr.some(z => z.from !== e.id) && (STATV[stat] || 0) >= 3) add.push({ m, stat, p: mineP, tot: arr.reduce((a, z) => a + z.pct, 0) }); }));
+      const by = {}; add.forEach(z => { const o = (by[z.stat] = by[z.stat] || { stat: z.stat, p: z.p, n: 0, top: 0 }); o.n++; o.top = Math.max(o.top, z.tot); });
+      const sv = o => o.n * Math.min(o.p, STATCAP[o.stat] || 100) * (STATV[o.stat] || 2) / 100; const bs = Object.values(by).filter(o => o.n >= 2).sort((a, b) => sv(b) - sv(a));
+      if (bs.length) { const best = bs[0]; tags.push('stacks'); e.stackV = bs.reduce((a, o) => a + sv(o), 0);
+        why.push(`stacks +${f1x(best.p)}% ${best.stat} on ${best.n} allies (up to +${f1x(best.top)}% with the others)${bs[1] ? `, and +${f1x(bs[1].p)}% ${bs[1].stat}` : ''}`); }
+      // scalers: durability for members whose kit grows over time (Hulk: Charged when attacked → more Damage and Armor)
+      const sc = []; ids.forEach(m => { if (m === e.out || !lastI[m] || !lastI[m].ramp.on) return; const k = R2[m] || {}; const dur = [];
+        ['stat:Max Health', 'stat:Damage Reduction', 'stat:Armor'].forEach(q => { const p = (k[q] || []).filter(z => z.from === e.id).reduce((a, z) => a + z.pct, 0); if (p) dur.push(`+${f1x(p)}% ${q.slice(5)}`); });
+        ['heal', 'barrier', 'fx:Revive Once', 'fx:Deathproof', 'fx:Defense Up', 'fx:Regeneration'].forEach(q => { if ((k[q] || []).some(z => z.from === e.id)) dur.push(q.replace('fx:', '')); });
+        if (dur.length) sc.push({ m, dur }); });
+      if (sc.length) { tags.push('scaler'); e.scalerFor = sc.map(z => z.m); const nm = sc.map(z => L.name(z.m)).join(' and '); const res = [...new Set(sc.map(z => lastI[z.m].ramp.res).filter(Boolean))];
+        why.push(`keeps ${nm} alive longer (${[...new Set(sc.flatMap(z => z.dur))].slice(0, 4).join(', ')}) — ${sc.length > 1 ? 'they build' : 'it builds'} ${res.join(' / ') || 'up'} and ${sc.length > 1 ? 'get' : 'gets'} stronger the longer ${sc.length > 1 ? 'they last' : 'it lasts'}`); }
+      // kit over power: under-built, but what it does for the team doesn't need stats (opening / always-on buffs, denies, revives)
+      const free = mine.filter(x => (x.r.open || x.r.cont) && x.r.ally + 0.5 * x.r.foe > 0).reduce((a, x) => a + x.r.ally + 0.5 * x.r.foe, 0);
+      if (lens !== 'max' && L.charPow(e.id) < 0.6 * avgP && free >= 8) { tags.push('kit over power'); e.freeV = free;
+        why.push(`${Math.round(100 * L.charPow(e.id) / avgP)}% of the team's power, but ${f1x(free)} of what it gives works from the start whatever its stats (debuffs and damage won't land well)`); }
+      // standalone: its lines work without teammates of its own team
+      const ownL = mine.filter(x => !(x.l.s.co || []).some(c => c.startsWith('threshold:') || c.startsWith('per:') || c.startsWith('if_ally'))); const solo = ownL.reduce((a, x) => a + x.r.v, 0);
+      if (myV > 0 && solo / myV >= 0.85 && myV >= 60 && sharedTeams(e.id, t.filter((m, j) => m && j !== e.i)) === 0) { tags.push('standalone'); why.push(`near-standalone: ${Math.round(100 * solo / myV)}% of its ${f1x(myV)} needs no teammates`); }
+      if (myOpen >= 8) { tags.push('opening'); e.openV = myOpen; why.push(`opening salvo ${f1x(myOpen)} (lands before the attacker moves)`); }
+      if (!listed(t2)) tags.push('off the lists');
+      const z = Object.assign({}, e, { tags, why, myV, myOpen });
+      if (e.d > 0) out.best.push(z); if (tags.includes('stand-in')) out.standin.push(z); if (tags.includes('stacks')) out.stack.push(z); if (tags.includes('scaler')) out.scaler.push(z);
+      if (tags.includes('kit over power')) out.kitpow.push(z); if (tags.includes('standalone')) out.standalone.push(z); if (tags.includes('opening')) out.opening.push(z);
+      if (tags.includes('off the lists') && e.d > -5 && tags.length > 1) out.surprise.push(z); });
+    const by = (k, f) => { out[k] = out[k].sort(f).filter((z, j, arr) => arr.findIndex(y => y.id === z.id) === j).slice(0, 6); };
+    by('best', (a, b) => b.d - a.d); by('standin', (a, b) => ((b.cover || 0) * (b.lostV || 0) + 0.5 * b.d) - ((a.cover || 0) * (a.lostV || 0) + 0.5 * a.d)); by('stack', (a, b) => (b.stackV || 0) - (a.stackV || 0) || b.d - a.d);
+    by('scaler', (a, b) => b.d - a.d); by('kitpow', (a, b) => (b.freeV || 0) - (a.freeV || 0)); by('standalone', (a, b) => b.d - a.d); by('opening', (a, b) => (b.openV || 0) - (a.openV || 0) || b.d - a.d); by('surprise', (a, b) => b.d - a.d);
+    out.base = base; return out; };
+  // ---- the attacker's view: listed counters for this lineup's team, and the standard lineup of that team (for "is my mix trickier?")
+  L.counterList = (team, src) => { if (!L.counters || !L.counters()) return []; const rows = [];
+    L.knownCounters(pad5w(team), null, src || {}).forEach(k => k.counters.forEach(c => { if (c.r < 1 || rows.some(r => r.name === c.name)) return; rows.push({ name: c.name, r: c.r, from: k.name, full: k.full, att: L.specLineup(c.spec) }); }));
+    return rows.sort((a, b) => b.r - a.r).slice(0, 8); };
+  L.stdLineup = team => { const b = L.baseTeam(pad5w(team)); if (!b || !b.base || b.base === '_mixed') return null; const g = L.teamGuide && L.teamGuide(b.base);
+    const ms = g && g.members ? g.members.filter(id => D.byId[id]) : L.specLineup({ t: [[b.base, 5]], c: [], no: [] }); return ms.length >= 4 ? pad5w(ms) : null; };
+  /** the game plan in plain words, from the analysis: [sentence…] */
+  L.gamePlan = (team, lens) => { lens = lens || 'own'; const t = pad5w(team), ids = t.filter(Boolean); if (!ids.length) return [];
+    const I = L.teamImpact(t, lens), sc = L.teamScore(t, lens), st = L.stacks(t, lens), la = L.lasting(t, lens), rules = L.teamRules(t, lens); const out = [];
+    const op = I.lines.filter(x => x.r.open).sort((a, b) => b.r.v - a.r.v).slice(0, 3);
+    if (op.length) out.push('Opening: ' + op.map(x => `${L.name(x.l.id)} — ${L.lineGist(x.l.s).replace(/\.$/, '')} (${f1x(x.r.v)})`).join('; ') + '.');
+    const eng = ids.map(id => ({ id, g: I.gives[id] || 0 })).sort((a, b) => b.g - a.g).filter(z => z.g >= 10).slice(0, 2);
+    if (eng.length) out.push('Engine' + (eng.length > 1 ? 's' : '') + ': ' + eng.map(z => `${L.name(z.id)} gives the others ${f1x(z.g)}`).join(', ') + '.');
+    const stk = st.filter(s => s.stacked >= 2 && (STATV[s.stat] || 0) >= 3).slice(0, 2);
+    if (stk.length) out.push('Stacks: ' + stk.map(s => `${s.stat} up to +${f1x(s.best)}% (${s.sources} sources on ${s.reach})`).join('; ') + '.');
+    const tank = ids.map(id => ({ id, e: la[id].ehp })).sort((a, b) => b.e - a.e)[0]; if (tank && tank.e > 1.3) out.push(`Toughest: ${L.name(tank.id)} at ×${f2(tank.e)} effective health from team stats.`);
+    ids.filter(id => la[id].ramp.on).forEach(id => { const l = la[id]; out.push(`${L.name(id)} scales over time${l.ramp.res ? ' (' + l.ramp.res + ')' : ''} — ${l.hp || l.dr ? `has +${f1x(l.hp)}% Max Health / ${f1x(l.dr)}% Damage Reduction from the team` : 'gets no extra health or damage reduction here'}${l.revive.length ? ', revives' : ''}.`); });
+    rules.forEach(r => r.levels.forEach(g => { if (!g.on && g.v > 0) out.push(`${r.name} at ${r.n}: lines needing ${g.members} ${r.name} are off.`); }));
+    const cov = L.coverage(t, lens), miss = ['Taunt', 'Heal', 'Cleanse allies', 'Revive', 'Immunity'].filter(n => { const c = cov.find(z => z.name === n); return c && !c.who.length; });
+    if (miss.length) out.push('Missing: ' + miss.join(', ') + '.'); if (sc.s.dormant) out.push(`${sc.s.dormant} line${sc.s.dormant > 1 ? 's' : ''} switched off.`); if (sc.conflicts) out.push(`${sc.conflicts} conflict${sc.conflicts > 1 ? 's' : ''} between kits.`);
+    return out; };
   // v66 speed: the war plan scores the same lineups many times — memoize the pure scorers per data/counters load
   const memo = (fn, keyf) => { const m = new Map(); return function () { if (m.d !== D || m.c !== C) { m.clear(); m.d = D; m.c = C; }
     const k = keyf.apply(null, arguments); if (k == null) return fn.apply(this, arguments); if (m.has(k)) return m.get(k); const v = fn.apply(this, arguments); if (m.size > 40000) m.clear(); m.set(k, v); return v; }; };
@@ -3805,6 +4085,11 @@
   L.teamImpact = memo(L.teamImpact, (t, lens, mode) => (t || []).slice(0, 5).join(',') + '|' + (lens || 'own') + '|' + (mode || ''));
   L.impactOn = memo(L.impactOn, (t, X, lens, f) => (t || []).slice(0, 5).join(',') + '|' + X + '|' + (lens || 'own') + '|' + (f || ''));
   L.charImpact = memo(L.charImpact, (id, lens) => id + '|' + (lens === 'max' ? 'max' : 'own'));
+  { const tk = t => (t || []).slice(0, 5).join(','); const mx = memo(L.matrix, (t, lens) => tk(t) + '|' + (lens || 'own')); const raw = L.matrix; L.matrix = (t, lens, filt) => filt ? raw(t, lens, filt) : mx(t, lens); }
+  L.teamRules = memo(L.teamRules, (t, lens) => (t || []).slice(0, 5).join(',') + '|' + (lens || 'own'));
+  L.stacks = memo(L.stacks, (t, lens) => (t || []).slice(0, 5).join(',') + '|' + (lens || 'own'));
+  L.lasting = memo(L.lasting, (t, lens) => (t || []).slice(0, 5).join(',') + '|' + (lens || 'own'));
+  L.gamePlan = memo(L.gamePlan, (t, lens) => (t || []).slice(0, 5).join(',') + '|' + (lens || 'own'));
   L.teamStrength = memo(L.teamStrength, (t, o) => tkey(t) + '|' + ((o || {}).floorPct) + '|' + JSON.stringify((o || {}).src || {}) + '|' + !!(L.ROSTER && L.ROSTER.on));
   if (typeof module !== 'undefined' && module.exports) module.exports = L; else root.L = L;
 })(typeof window !== 'undefined' ? window : globalThis);
