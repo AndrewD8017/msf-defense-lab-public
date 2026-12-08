@@ -516,6 +516,8 @@
   L.LINK_KINDS = [['unlock', 'Unlocks', 'turns on a dormant line'], ['setup', 'Sets up', 'applies what a line needs'], ['feed', 'Feeds', 'gives resources a line uses'],
     ['scale', 'Scales', 'more of a trait = more effect'], ['buff', 'Targeted buff', 'buffs aimed at a trait / ally'], ['conflict', 'Conflict', 'kits work against each other']];
   L.LINK_W_MAX = 10;
+  // v72: kit score that counts as ×1 in war strength (was 220 before lines counted by impact; the median team moved 171 → 223)
+  L.KIT_REF = 287;
   L.linkW = function (o) {
     const W = Object.assign({}, L.LINK_W_DEF);
     if (o && typeof o === 'object') L.LINK_KINDS.forEach(([k]) => { const v = Number(o[k]); if (o[k] === '' || o[k] == null || !isFinite(v)) return;
@@ -608,26 +610,37 @@
     const links = L.interactions(team, lens);
     const cov = L.coverage(team, lens);
     // conflicts: one per (blocker, blocked member) pair; a kit blocking its own grants is its design, not a team conflict
-    const conflicts = new Set(links.filter(k => k.kind === 'conflict' && k.from !== k.to).map(k => k.from + '|' + k.to)).size;
+    const cpairs = {}; links.filter(k => k.kind === 'conflict' && k.from !== k.to).forEach(k => { const key = k.from + '|' + k.to;
+      // v72: a character that only restricts itself ("this character cannot gain Defense Up") costs a teammate's buff one
+      // recipient — half a conflict; a restriction on the whole team is a full one
+      const selfOnly = !!(k.ref && k.ref.s && (k.ref.s.a || []).filter(x => x.v === 'deny').every(x => (x.tg || []).every(t => t === 'self')));
+      cpairs[key] = Math.max(cpairs[key] || 0, selfOnly ? 0.5 : 1); });
+    const conflicts = Object.keys(cpairs).length, conflictW = Object.values(cpairs).reduce((t, v) => t + v, 0);
     const covered = cov.filter(c => c.who.length).length;
     const W = opts && opts.w ? L.linkW(opts.w) : L.LINK_W_DEF;
     // support/aura links count once per source action (plus a little per extra recipient); generic all-ally buffs count less
+    // v72: each link also weighs by the size of what it moves (L.linkMag: 1 = typical; a team-wide Revive Once or a big
+    // unlocked passive counts more than +10% Health)
     const grp = {}; let linkPts = 0;
     links.forEach(k => {
-      if (k.kind === 'conflict') return;
-      if (k.kind in W && k.kind !== 'buff') { linkPts += W[k.kind]; return; }
-      const key = k.from + '|' + k.label; (grp[key] = grp[key] || { n: 0, spec: k.spec }).n++;
+      if (k.kind === 'conflict') return; const m = L.linkMag(k, team, lens);
+      if (k.kind in W && k.kind !== 'buff') { linkPts += W[k.kind] * m; return; }
+      const key = k.from + '|' + k.label; const g = grp[key] || (grp[key] = { n: 0, spec: k.spec, m: 0 }); g.n++; g.m += m;
     });
-    Object.values(grp).forEach(g => { linkPts += g.spec ? W.buff * (1 + 0.25 * (g.n - 1)) : 0.5; });
+    Object.values(grp).forEach(g => { linkPts += (g.spec ? W.buff * (1 + 0.25 * (g.n - 1)) : 0.5) * g.m / g.n; });
     // cohesion: members sharing team traits (the axis most kits key off)
     const cnt = {}; team.filter(Boolean).forEach(id => (D.byId[id] ? D.byId[id].tr : []).forEach(t => { if ((D.traits[t] || {}).cat === 'Traits') cnt[t] = (cnt[t] || 0) + 1; }));
     const cohesion = Object.values(cnt).reduce((t, n) => t + Math.max(0, n - 1), 0);
-    const parts = { lines: 0.25 * s.active + 0.1 * s.enemy, links: linkPts, roles: 2 * covered, cohesion: 1.5 * cohesion, dormant: -1.5 * s.dormant, conflicts: W.conflict * conflicts };
+    // v72: working lines count by their impact (L.teamImpact: what they do × reach × how often × how reliably), not one each
+    const I = L.teamImpact(team, lens);
+    const parts = { lines: L.IMP.k * I.total, links: linkPts, roles: 2 * covered, cohesion: 1.5 * cohesion, dormant: -1.5 * s.dormant, conflicts: W.conflict * conflictW };
     const kit = parts.lines + parts.links + parts.roles + parts.cohesion + parts.dormant + parts.conflicts;
     // v58: at your roster ranks the kit score is scaled by how built the members are (L.rosterFactor); max kits = kit only
     const rf = lens === 'own' && L.ROSTER.on && !(opts && opts.kitOnly) ? L.rosterFactor(team) : null;
     const f = rf ? rf.f : 1;
-    return { score: Math.round(kit * f), kit: Math.round(kit), kitRaw: kit, f, rf, s, links: links.length, conflicts, covered, capTotal: cov.length, cohesion, parts };
+    const r1 = v => Math.round(v * 10) / 10;
+    const imp = { total: r1(I.total), open: r1(I.open), passive: r1(I.passive), ally: r1(I.ally), foe: r1(I.foe), self: r1(I.self) };
+    return { score: Math.round(kit * f), kit: Math.round(kit), kitRaw: kit, f, rf, s, links: links.length, conflicts, covered, capTotal: cov.length, cohesion, parts, imp };
   };
   L.missingPiece = function (team, lens, opts) {
     const slots = team.slice(); const free = slots.indexOf(null) >= 0 ? slots.indexOf(null) : slots.findIndex(x => !x);
@@ -654,7 +667,8 @@
     });
     const teamTraits = {};
     team.filter(Boolean).forEach(id => (D.byId[id] ? D.byId[id].tr : []).forEach(t => { const tt = D.traits[t]; if (tt && tt.cat === 'Traits' && tt.m.length <= 20) teamTraits[t] = (teamTraits[t] || 0) + 1; }));
-    const pool = D.chars.filter(c => !used.has(c.id) && (lens !== 'own' || c.owned));
+    const only = opts && opts.only; // v72: Team → picks can be narrowed by the Roster filters
+    const pool = D.chars.filter(c => !used.has(c.id) && (lens !== 'own' || c.owned) && (!only || only.has(c.id)));
     const res = pool.map(c => {
       const t2 = slots.slice(); t2[free] = c.id;
       const sc = L.teamScore(t2, lens, so);
@@ -1091,6 +1105,12 @@
         beam.forEach(b => rest.forEach(id => { if (b.includes(id)) return; const t = b.concat([id]); const k = t.slice().sort().join(','); if (!next.has(k)) next.set(k, t); }));
         beam = [...next.values()].sort((a, b) => val(b).v - val(a).v).slice(0, W);
       }
+      // v72: seed whole-team cores the greedy beam can miss — a team's value shows only with 3–4 members together (Winter
+      // Guard's lines need its allies), so every team trait with 3+ in the pool gets a start of its strongest members
+      const tts = {}; rest.forEach(id => (D.byId[id].tr || []).forEach(t => { const tr = D.traits[t]; if (tr && tr.cat === 'Traits') (tts[t] = tts[t] || []).push(id); }));
+      Object.values(tts).filter(ms => ms.length >= 3).forEach(ms => { let t = must.concat(ms.slice().sort((x, y) => L.charPow(y) - L.charPow(x)).slice(0, need));
+        while (t.length < must.length + need) { let bt = null; rest.forEach(id => { if (t.includes(id)) return; const u = t.concat([id]); if (!bt || val(u).v > val(bt).v) bt = u; }); if (!bt) break; t = bt; }
+        if (!beam.some(b => L.teamKey(b) === L.teamKey(t))) beam.push(t); });
       // polish: swap any free member for any outsider while it helps (each beam state, max 3 passes)
       beam = beam.map(t => { t = t.slice(); for (let pass = 0; pass < 3; pass++) { let better = false;
         for (let i = must.length; i < t.length; i++) for (const o of rest) { if (t.includes(o)) continue; const u = t.slice(); u[i] = o; if (val(u).v > val(t).v + 1e-9) { t = u; better = true; } }
@@ -1259,6 +1279,18 @@
   // v16 calibration: each distinct capability counts in full once; repeats of the same capability
   // (e.g. Defense Up on three lines) add 1/2, 1/4 ... so big kits that say the same thing often don't max every role.
   const REPEAT = 0.5;
+  // v72 role points weigh by what the action really does: opening (On Spawn / start of match) ×1.3, always-on ×1.1,
+  // team-wide ×1.25 (all enemies ×1.2 for control), percents by their size (+10% Max Health half of +20%, capped ×2),
+  // chance lines by their chance
+  const roleF = (s, x) => { let f = 1; const tg = x.tg || [], tr = s.tr || [];
+    if (L.isOpening && L.isOpening(s)) f *= 1.3; else if (tr.includes('static')) f *= 1.1;
+    if (tg.some(t => t === 'allies_all' || t === 'self+allies' || t === 'allies_trait')) f *= 1.25; else if (tg.includes('enemy_all')) f *= 1.2;
+    const p = x.pct != null ? Math.abs(x.pct) : null;
+    if (x.v === 'stat' && p != null) f *= Math.max(0.5, Math.min(2, p / 20));
+    else if ((x.v === 'heal' || x.v === 'barrier') && p != null) f *= Math.max(0.6, Math.min(1.6, p / 30));
+    else if ((x.v === 'speedbar_fill' || x.v === 'speedbar_reduce') && p != null) f *= Math.max(0.5, Math.min(2, p / 40));
+    if (x.ch) f *= Math.max(0.2, Math.min(1, x.ch / 100));
+    return f; };
   const roleRaw = function (c, lens) {
     const r = { Tank: 0, Reactive: 0, Sustain: 0, Control: 0, Disruptor: 0, Burst: 0, Speed: 0 };
     const why = { Tank: {}, Reactive: {}, Sustain: {}, Control: {}, Disruptor: {}, Burst: {}, Speed: {} };
@@ -1272,42 +1304,42 @@
       if (!s.def) return;
       const rt = s.tr.find(t => REACT.includes(t.split(':')[0]));
       if (rt) add('Reactive', 'Reactive trigger (' + (TRIG_LBL[rt.split(':')[0]] || rt.split(':')[0]) + ')', 2);
-      (s.a || []).forEach(x => {
+      (s.a || []).forEach(x => { const F = roleF(s, x); const addx = (R, label, pts) => add(R, label, pts * F);
         if (x.neg) return; const v = x.v;
         if ((v === 'gain' || v === 'apply') && toUs(x)) {
-          if (pick(x, ['Taunt']).length) add('Tank', 'Taunt', 3);
-          pick(x, ['Deathproof', 'Defense Up', 'Minor Defense Up', 'Safeguard', 'Immunity']).forEach(e => add('Tank', e, 1));
-          if (pick(x, ['Counter']).length) { add('Reactive', 'Counter', 2); add('Tank', 'Counter', 1); }
-          pick(x, ['Regeneration', 'Revive Once', 'Repair']).forEach(e => add('Sustain', e, 2));
-          if (pick(x, ['Speed Up']).length) add('Speed', 'Speed Up', 2);
-          if (pick(x, ['Assist Now']).length) add('Reactive', 'Assist Now', 1);
+          if (pick(x, ['Taunt']).length) addx('Tank', 'Taunt', 3);
+          pick(x, ['Deathproof', 'Defense Up', 'Minor Defense Up', 'Safeguard', 'Immunity']).forEach(e => addx('Tank', e, 1));
+          if (pick(x, ['Counter']).length) { addx('Reactive', 'Counter', 2); addx('Tank', 'Counter', 1); }
+          pick(x, ['Regeneration', 'Revive Once', 'Repair']).forEach(e => addx('Sustain', e, 2));
+          if (pick(x, ['Speed Up']).length) addx('Speed', 'Speed Up', 2);
+          if (pick(x, ['Assist Now']).length) addx('Reactive', 'Assist Now', 1);
         }
-        if (v === 'barrier') { add('Tank', 'Barrier', 1); add('Sustain', 'Barrier', 2); }
-        if (v === 'heal') add('Sustain', 'Heal', 2);
-        if (v === 'revive') add('Sustain', 'Revive', 3);
-        if ((v === 'clear' || v === 'transfer') && toUs(x) && (x.e || []).some(e => e === '*negative' || D.effects[e] === 'debuff')) add('Sustain', 'Cleanse allies', 1);
-        if (v === 'flip' && x.dir === 'neg2pos') add('Sustain', 'Flip negatives on allies', 1);
-        if (v === 'stat' && x.sign > 0 && /Damage Reduction|Armor|Max Health|Block|Dodge|Deflect/.test(x.stat || '')) add('Tank', '+' + x.stat, 1);
-        if (v === 'stat' && /Counter Chance|Assist Chance/.test(x.stat || '')) add('Reactive', '+' + x.stat, 1);
-        if (v === 'assist') add('Reactive', 'Call assists', 1);
+        if (v === 'barrier') { addx('Tank', 'Barrier', 1); addx('Sustain', 'Barrier', 2); }
+        if (v === 'heal') addx('Sustain', 'Heal', 2);
+        if (v === 'revive') addx('Sustain', 'Revive', 3);
+        if ((v === 'clear' || v === 'transfer') && toUs(x) && (x.e || []).some(e => e === '*negative' || D.effects[e] === 'debuff')) addx('Sustain', 'Cleanse allies', 1);
+        if (v === 'flip' && x.dir === 'neg2pos') addx('Sustain', 'Flip negatives on allies', 1);
+        if (v === 'stat' && x.sign > 0 && /Damage Reduction|Armor|Max Health|Block|Dodge|Deflect/.test(x.stat || '')) addx('Tank', '+' + x.stat, 1);
+        if (v === 'stat' && /Counter Chance|Assist Chance/.test(x.stat || '')) addx('Reactive', '+' + x.stat, 1);
+        if (v === 'assist') addx('Reactive', 'Call assists', 1);
         if (v === 'apply' && toThem(x)) {
-          pick(x, ['Stun', 'Ability Block']).forEach(e => add('Control', e, 3));
-          pick(x, ['Slow', 'Trauma', 'Silence', 'Blind', 'Disrupted']).forEach(e => add('Control', e, 1));
-          if (pick(x, ['Heal Block']).length) add('Disruptor', 'Heal Block', 1);
+          pick(x, ['Stun', 'Ability Block']).forEach(e => addx('Control', e, 3));
+          pick(x, ['Slow', 'Trauma', 'Silence', 'Blind', 'Disrupted']).forEach(e => addx('Control', e, 1));
+          if (pick(x, ['Heal Block']).length) addx('Disruptor', 'Heal Block', 1);
         }
-        if (v === 'speedbar_reduce') add('Control', 'Reduce enemy Speed Bar', 2);
-        if (v === 'energy_reduce') add('Control', 'Drain enemy energy', 2);
-        if (v === 'mind_control') add('Control', 'Mind control', 3);
-        if ((v === 'clear' || v === 'steal' || v === 'copy') && toThem(x) && (x.e || []).some(e => e === '*positive' || D.effects[e] === 'buff')) add('Disruptor', v === 'clear' ? 'Strip enemy buffs' : v === 'steal' ? 'Steal enemy buffs' : 'Copy enemy buffs', 2);
-        if (v === 'flip' && x.dir === 'pos2neg') add('Disruptor', 'Flip enemy buffs', 2);
-        if (v === 'deny' && toThem(x)) add('Disruptor', 'Deny enemies' + ((x.e || x.what || []).length ? ' ' + (x.e || x.what).slice(0, 2).join('/') : ''), 2);
-        if ((v === 'attack' || v === 'chain') && (x.tg || []).some(t => t === 'enemy_all' || t === 'enemy_adjacent')) add('Burst', (x.tg || []).includes('enemy_all') ? 'Hit all enemies' : 'Hit adjacent / chain', 2);
-        if (v === 'bonus_attack') add('Burst', 'Bonus attack', 1);
-        if (v === 'repeat') add('Burst', 'Repeat attack', 1);
-        if (v === 'damage_mod') add('Burst', 'Damage boost', 1);
-        if (x.mh) add('Burst', 'Max Health damage', 1);
-        if (v === 'speedbar_fill' && toUs(x)) add('Speed', 'Fill ally/self Speed Bar', 2);
-        if (v === 'energy_gain') add('Speed', 'Energy gain', 1);
+        if (v === 'speedbar_reduce') addx('Control', 'Reduce enemy Speed Bar', 2);
+        if (v === 'energy_reduce') addx('Control', 'Drain enemy energy', 2);
+        if (v === 'mind_control') addx('Control', 'Mind control', 3);
+        if ((v === 'clear' || v === 'steal' || v === 'copy') && toThem(x) && (x.e || []).some(e => e === '*positive' || D.effects[e] === 'buff')) addx('Disruptor', v === 'clear' ? 'Strip enemy buffs' : v === 'steal' ? 'Steal enemy buffs' : 'Copy enemy buffs', 2);
+        if (v === 'flip' && x.dir === 'pos2neg') addx('Disruptor', 'Flip enemy buffs', 2);
+        if (v === 'deny' && toThem(x)) addx('Disruptor', 'Deny enemies' + ((x.e || x.what || []).length ? ' ' + (x.e || x.what).slice(0, 2).join('/') : ''), 2);
+        if ((v === 'attack' || v === 'chain') && (x.tg || []).some(t => t === 'enemy_all' || t === 'enemy_adjacent')) addx('Burst', (x.tg || []).includes('enemy_all') ? 'Hit all enemies' : 'Hit adjacent / chain', 2);
+        if (v === 'bonus_attack') addx('Burst', 'Bonus attack', 1);
+        if (v === 'repeat') addx('Burst', 'Repeat attack', 1);
+        if (v === 'damage_mod') addx('Burst', 'Damage boost', 1);
+        if (x.mh) addx('Burst', 'Max Health damage', 1);
+        if (v === 'speedbar_fill' && toUs(x)) addx('Speed', 'Fill ally/self Speed Bar', 2);
+        if (v === 'energy_gain') addx('Speed', 'Energy gain', 1);
       });
     }));
     const m = L.metrics(c, lens);
@@ -1464,6 +1496,10 @@
   L.SORTS = {
     name: ['Name', c => c.n.toLowerCase(), 1],
     power: ['Power', c => (c.ro && c.ro.pow) || 0, -1],
+    impact: ['Kit impact (what the kit does in a war fight)', (c, lens) => L.charImpact(c.id, lens).v, -1],
+    impOpen: ['Opening salvo (On Spawn / start of match)', (c, lens) => L.charImpact(c.id, lens).open, -1],
+    impPassive: ['Passive impact (always on)', (c, lens) => L.charImpact(c.id, lens).passive, -1],
+    impAlly: ['Team support (what it gives allies)', (c, lens) => L.charImpact(c.id, lens).ally, -1],
     speed: ['Speed', c => L.stat(c, 'speed') || 0, -1],
     health: ['Health', c => L.stat(c, 'health') || 0, -1],
     damage: ['Damage', c => L.stat(c, 'damage') || 0, -1],
@@ -2595,7 +2631,11 @@
     ttl.forEach(tt => { buildsFor(tt).forEach(t => push(t, 'trait', tt.id)); if (tt.pool.some(id => used.has(id))) buildsFor(tt, used, true).forEach(t => push(t, 'trait', tt.id)); });
     // v66 plugs: every team's strongest four + each of your built defensive plugs (Savage Land + Blue Marvel…), and squads of
     // plugs alone (community-listed: Odin + Knull + Super Skrull + …) — the whole-defense search decides where each plug counts most
-    const plugIds = D.chars.filter(c => c.owned && plugTier(c.id) && !offC.has(c.id) && !used.has(c.id) && L.charPow(c.id) >= 0.7 * DR).map(c => c.id).sort((x, y) => pw(y) - pw(x)).slice(0, 10);
+    // v72 home team first: a plug who is a KEY player of his own team (Knull in Symbiote Six) isn't lent to other teams while
+    // that team can field four more built members — the stronger plug scores (impact weighting) otherwise strip the home team
+    const homeKey = id => (D.byId[id].tr || []).some(tid => { const tr = D.traits[tid]; if (!tr || tr.cat !== 'Traits' || U.has(tid)) return false; const R = L.teamRoles(tid), r = R && R.rows[id];
+      return !!(r && r.role === 'key') && (tr.m || []).filter(m => m !== id && ownedId(m) && !offC.has(m) && !used.has(m) && pw(m) >= 0.55 * DR).length >= 4; });
+    const plugIds = D.chars.filter(c => c.owned && plugTier(c.id) && !offC.has(c.id) && !used.has(c.id) && L.charPow(c.id) >= 0.7 * DR && !homeKey(c.id)).map(c => c.id).sort((x, y) => pw(y) - pw(x)).slice(0, 10);
     ttl.forEach(tt => { const pool = (tt.pool || []).filter(id => !offC.has(id) && !used.has(id)); const top5 = pool.slice().sort((x, y) => pw(y) - pw(x)).slice(0, 5);
       // v69: the four kept are the team's best five minus its most replaceable member (flex first, never a key player)
       //      — with a flex member (community / your plans) only flex members make way; otherwise the two least important core
@@ -2865,7 +2905,7 @@
     return { f, n, kind: n === 4 ? '4+1' : 'mix', rec, base: bt, extras, kit: kb && kb.req ? { req: kb.req, team: kb.team, lost: kb.lost.length, cover: kb.cover, covered: kb.covered, off: kbf < 1 } : null }; };
   L.teamStrength = (team, opts) => { opts = opts || {}; const ids = (team || []).filter(Boolean); if (!ids.length) return { v: 0, wpow: 0, kitF: 0, buildF: 0, hard: 0, ctrF: 1, offIds: [], built: 0, weak: [] };
     const wd = L.warDefense(ids, { floorPct: opts.floorPct != null ? opts.floorPct : 15 }); const ts = L.teamScore(ids, 'own');
-    const kitF = Math.pow(Math.max(20, ts.kit) / 220, 0.7);   // 263 → ×1.13, 170 → ×0.84: a mixed bag of strong characters loses to a real team
+    const kitF = Math.pow(Math.max(20, ts.kit) / L.KIT_REF, 0.7);   // v72 scale: 340 → ×1.13, 220 → ×0.84: a mixed bag of strong characters loses to a real team
     const pw = ids.map(id => L.charPow(id)).sort((a, b) => a - b), med = pw[Math.floor(pw.length / 2)];
     const ef = wd.members.map(m => ({ id: m.id, wpow: m.wpow, ...L.memberEff(m.id, med) }));
     const effPow = ef.reduce((t, m) => t + m.wpow * m.e, 0); const buildF = wd.wpow ? effPow / wd.wpow : 0;
@@ -3135,7 +3175,8 @@
   const FLEX_PLAN = { SymbioteSix: [['Venom', 'Marvel Church Arena pick (Dec 2): Symbiote Six + Professor Xavier']], ShadowConclave: [['Sylvie', 'your war plan (Oct 29): Shadow Conclave + Mephisto']],
     WinterGuard: [['Yelena', 'your war plan (Oct 29): Winter Guard + Emma Frost']], Brimstone: [['ElsaBloodstone', 'your war plan (Oct 29): Brimstone + Apocalypse']],
     AbsoluteAForce: [['Wasp', 'your war plan (Oct 29): Absolute A-Force + Moon Girl + Dormammu']] };
-  const KEY_COMMUNITY = { WinterGuard: [['RedGuardian', 'Allspark’s Winter Guard core (Nov 24)'], ['UrsaMajor', 'Allspark’s Winter Guard core (Nov 24)'], ['Darkstar', 'Allspark’s Winter Guard core (Nov 24)']] };
+  const KEY_COMMUNITY = { WinterGuard: [['RedGuardian', 'Allspark’s Winter Guard core (Nov 24)'], ['UrsaMajor', 'Allspark’s Winter Guard core (Nov 24)'], ['Darkstar', 'Allspark’s Winter Guard core (Nov 24)']],
+    SymbioteSix: [['Knull', 'Marvel Church Symbiote Six page (May 2026): Knull in the centre; Sym6 + Professor X takes Venom out, not Knull']] };
   let FLEXC = null;
   const flexMap = () => { if (FLEXC && FLEXC.d === D && FLEXC.c === C) return FLEXC.m; const m = {};
     const add = (tid, id, w, src) => { if (!D.byId[id] || !L.hasTrait(id, tid)) return; const t = m[tid] || (m[tid] = {}); const e = t[id] || (t[id] = { w: 0, src: [] }); e.w += w; if (e.src.length < 4 && !e.src.includes(src)) e.src.push(src); };
@@ -3188,9 +3229,10 @@
   L.buildPriorities = (teams, opts) => { const vo = Object.assign({ floorPct: 15 }, opts || {}); const out = [];
     (teams || []).forEach((t, i) => { const ids = (t || []).filter(Boolean); if (ids.length < 3) return; const st = L.teamStrength(ids, vo), K = L.keyPlayers(ids);
       st.weak.forEach(w => { const r = K && K.rows.find(x => x.id === w.id), ro = (D.byId[w.id] || {}).ro || {};
-        out.push({ id: w.id, sq: i, team: L.baseTeam(ids).label, role: r ? r.role : 'out', key: !!(r && r.role === 'key'), why: w.why, e: w.e, v: st.v,
+        out.push({ id: w.id, sq: i, team: L.baseTeam(ids).label, role: r ? r.role : 'out', key: !!(r && r.role === 'key'), low: !!w.low, why: w.why, e: w.e, v: st.v,
           now: `${(L.charPow(w.id) / 1e6).toFixed(2)}M · G${ro.gear || '–'}${ro.gear && ro.gear < 21 ? ' ' + (ro.gs || 0) + '/6' : ''} · L${ro.lvl || '–'}${ro.dia ? ' · ' + ro.dia + '◆' : ''}` }); }); });
-    return out.sort((a, b) => (b.key - a.key) || (b.v - a.v) || (a.e - b.e)); };
+    // v72: within key players, the ones far under your defense power first (they cost their squad most), then stronger squads
+    return out.sort((a, b) => (b.key - a.key) || (b.low - a.low) || (b.v - a.v) || (a.e - b.e)); };
 
   // ---- whole-roster war plan: defense first (offense kits kept for attack), then attack teams from what is left —
   // no character in two places. Attack = your teams with like-for-like swaps, 3-of-5 still goes, topped up with new
@@ -3499,12 +3541,270 @@
     const ax = rank(rx), ay = rank(ry), mx = mean(ax), my = mean(ay); const cov = ax.reduce((t, v, i) => t + (v - mx) * (ay[i] - my), 0), sx = Math.sqrt(ax.reduce((t, v) => t + (v - mx) ** 2, 0)), sy = Math.sqrt(ay.reduce((t, v) => t + (v - my) ** 2, 0));
     return { n, rho: sx && sy ? cov / (sx * sy) : 0, byRating: rk.map(r => ({ r, n: by[r].length, win: Math.round(100 * mean(by[r])) })), favoured: Math.round(100 * mean(rows.filter(x => x.rating >= 1).map(x => x.win))), against: Math.round(100 * mean(rows.filter(x => x.rating <= -1).map(x => x.win))) }; };
 
+  // ================================================================== v72 IMPACT WEIGHTING (Andrew, Dec 8)
+  // "Abilities that change percents like Health +10% must weigh less than +20%"; the opening salvo (Ares copying and
+  // clearing every enemy buff, Charged and Revive Once after all spawns), the whole team starting with Revive Once
+  // (Dormammu) and passives must count for what they really do in a war fight. Every war line gets a value:
+  //   Σ actions [what it does to one target × how many it reaches] × how often it happens × how reliably it works
+  // • what it does: per effect from the official glossary (Stun skips a turn 5, Ability Block 4, Defense Up/Down ±50% 2.5,
+  //   Revive Once = an extra life, 6 + 5 × its health %…); percent actions scale with their number (+10% Max Health 0.7,
+  //   +20% 1.4, +50% 3.5; heal 40% 1.4 a target; Speed Bar +100% ≈ a whole turn 4.5); extra turns and stacks add with
+  //   diminishing returns.
+  // • how often: a war defender gets ~3 turns but may not live to see them (0.85 / 0.6 / 0.4). Basic / special / ultimate
+  //   use follows the AI rule (ultimate when full, else special, else basic) from the kit's start energy. On Spawn and
+  //   start-of-match lines happen with everyone up, plus an opening bonus (×1.25): they land before the attacker moves
+  //   and Stun, Ability Block or energy can't stop them. Always-on passives count all fight; reactions by how often their
+  //   trigger fires (an ally attacked 2.5, own death 0.7 …).
+  // • how reliably: Stun / Ability Block stop specials and ultimates (×0.85), never passives; debuffs land ~75% of the
+  //   time (resist, Immunity, cleanses) unless unresistable; chance lines × their chance; lines needing an effect on the
+  //   target or self ×0.6 (×0.9 when the team supplies it); lines that need the attacker to act ×0.55; switched off 0.
+  const IMP = L.IMP = { surv: [0.85, 0.6, 0.4], open: 1.25, land: 0.75, landF: 0.85, block: { basic: 0.92, special: 0.85, ultimate: 0.85, passive: 1 },
+    dmg: { def: 0.3, off: 0.8 }, buffsOpen: 2.2, buffsTurn: 1.4, rely: 0.35, cover: 3.2, k: 0.25, refLine: 4.2, refTo: 2.1 };
+  const FXV = L.FXV = {
+    'Revive Once': 10, Deathproof: 3, Taunt: 3.5, Immunity: 3, Safeguard: 2.5, 'Defense Up': 2.5, 'Minor Defense Up': 1.3, 'Offense Up': 2.2,
+    'Minor Offense Up': 1.1, 'Speed Up': 2.5, Counter: 2.2, Evade: 2, Deflect: 1.8, 'Minor Deflect': 0.9, Regeneration: 2, 'Minor Regeneration': 1,
+    Stealth: 2, 'Assist Now': 2.5, Repair: 3, Barrier: 2, Charged: 0.6, Empowered: 1.5,
+    Stun: 5, 'Ability Block': 4, Blind: 3, Silence: 2.5, Disrupted: 2.2, Trauma: 2, 'Defense Down': 2.5, 'Minor Defense Down': 1.3, 'Offense Down': 2.5,
+    'Minor Offense Down': 1.3, Slow: 2.2, 'Heal Block': 1.6, Bleed: 1.4, 'Minor Bleed': 0.7, Vulnerable: 1, Exposed: 0.7, Exhausted: 2.5,
+    'War Exhausted': 2.5, Contagion: 2, Darkness: 1.2, Possessed: 3, 'Unstable Singularity': 1.5 };
+  // value of +100% of a stat on one character for a whole fight (linear: +10% = a tenth); caps where more stops mattering
+  const STATV = L.STATV = { 'Max Health': 7, Health: 7, Damage: 4.5, Armor: 3.5, Resistance: 3.5, 'Extra Resistance': 3.5, Focus: 3.5, 'Extra Focus': 3.5,
+    Speed: 8, 'Crit Chance': 2.5, 'Extra Crit Chance': 2.5, 'Crit Damage': 1.5, Drain: 2.5, 'Damage Reduction': 9, 'Block Chance': 3, 'Block Amount': 2,
+    'Dodge Chance': 5, 'Counter Chance': 4, 'Assist Chance': 4, Accuracy: 1.5, 'Max Barrier': 3, 'Revive Chance': 6 };
+  const STATCAP = { Speed: 50, 'Damage Reduction': 60, Damage: 150, Armor: 150, Resistance: 150, 'Extra Resistance': 150, Focus: 150, 'Extra Focus': 150, 'Crit Damage': 150 };
+  const fxv = e => e in FXV ? FXV[e] : D.effects[e] === 'special' ? 0.8 : D.effects[e] === 'exhaust' ? 2.5 : 1.2;
+  L.fxv = fxv;
+  const STACKY = new Set(['Bleed', 'Minor Bleed', 'Vulnerable', 'Charged', 'Deflect', 'Minor Deflect', 'Exhausted', 'War Exhausted', 'Evade', 'Counter', 'Deathproof', 'Regeneration', 'Defense Up', 'Offense Up']);
+  const durF = d => d > 1 ? Math.pow(Math.min(d, 3), 0.7) : 1;
+  const stackF = (e, n) => n > 1 && STACKY.has(e) ? Math.pow(Math.min(n, 5), 0.6) : 1;
+  // several effects in one action overlap (Defense Up + Deflect + Deathproof all keep the same ally alive): 1, 0.8, 0.65, 0.55…
+  const DIM = [1, 0.8, 0.65, 0.55, 0.5, 0.45]; const dimSum = ws => ws.sort((a, b) => b - a).reduce((t, w, i) => t + w * DIM[Math.min(i, DIM.length - 1)], 0);
+  // one ally, not all of them: "that ally", "the highest Health X ally", "a random ally" (the parser keeps the trait target)
+  const ONE_ALLY_RE = { test: t => /\b(?:that|the|this) ally\b|\b(?:highest|lowest|most|least)\s+[a-z ]{0,20}?(?:health|injured|speed|damage)[^.;,]{0,40}?\bally\b|\b(?:a|1|one)\s+random\s+[^.;,]{0,30}?\bally\b/i.test(t) || /\b(?:a|1|one)\s+(?:[A-Z][A-Z\-'. ]+\s+)?ally\b(?!\s+(?:or|and)\b)/.test(t) };
+  // lines gated by a resource the character spends ("if Charged … lose 1 Charged") happen about as often as it has that resource
+  const GATED_RE = /\blose \d+ Charged\b|\bif (?:this character has |it has )?Charged\b|\bif Charged\b/i;
+  const isFoe = t => String(t).startsWith('enemy');
+  const isDeb = e => D.effects[e] === 'debuff' || D.effects[e] === 'exhaust';
+  const OPEN_TR = new Set(['match_start', 'spawn', 'spawn_last', 'until_first_turn']);
+  const OPEN_RE = /(?:start of (?:a|any|the|each|every)\s+(?:match|battle|war)|\bon spawn\b)/i, NOT_OPEN_RE = /first time|drops? below|dropping below|whenever|when (?:this|an?|any)\b/i;
+  // triggers: expected times per war fight (already discounted for the defender being down)
+  const TRIG_OCC = L.TRIG_OCC = { turn_self: 1.85, turn_end_self: 1.85, before_turn: 1.85, before_attack: 1.85, turn_any: 2.5, turn_end_any: 2.5, turn_enemy: 2.5, turn_ally: 2.5,
+    kill: 0.8, death_self: 0.7, death_ally: 1, death_enemy: 1, death_any: 1.6, crit: 1, assist_counter: 1.2, ally_attacked: 2.5, attacked: 1.8, enemy_attacked: 2,
+    hp_self: 0.6, hp_ally: 0.8, hp_enemy: 0.8, revive: 0.4, dodge: 0.7, block: 0.7, ally_ability: 2, enemy_ability: 2, forced_attack: 0.15, iso_attack: 0.8,
+    bleed_tick: 1.5, first_use: 0.7, enemy_gains: 1.2, ally_gains: 1.2, summoned: 0.6, on_effect: 0.6, first_turn: 0.85 };
+  // opening: On Spawn / start of match / until first turn; plus always-on lines that say "at the start of a match" (Dormammu)
+  const staticOpen = st => (st.tr || []).includes('static') && OPEN_RE.test(st.t || '') && !NOT_OPEN_RE.test(st.t || '');
+  L.isOpening = st => !!st && ((st.tr || []).some(t => OPEN_TR.has(t.split(':')[0])) || staticOpen(st));
+  // AI use per slot over a defender's ~3 turns: ultimate when its energy is full, else special, else basic (+ counters/assists)
+  const USES = new Map();
+  L.slotUses = cid => { if (USES.d !== D) { USES.clear(); USES.d = D; } if (USES.has(cid)) return USES.get(cid);
+    const ab = (D.ab[cid] || []).filter(a => a.k === 'standard'), sp = ab.find(a => a.s === 'special'), ul = ab.find(a => a.s === 'ultimate');
+    const cS = sp ? (sp.en != null ? sp.en : 4) : 99, cU = ul ? (ul.en != null ? ul.en : 6) : 99; let eS = sp ? (sp.se != null ? sp.se : 0) : 0, eU = ul ? (ul.se != null ? ul.se : 0) : 0;
+    const u = { basic: 0.3, special: 0, ultimate: 0, passive: 0 };
+    IMP.surv.forEach(w => { if (ul && eU >= cU) { u.ultimate += w; eU = 0; } else if (sp && eS >= cS) { u.special += w; eS = 0; } else u.basic += w; eS++; eU++; });
+    USES.set(cid, u); return u; };
+  // how often a line happens: {occ (incl. the opening bonus), open, cont (always on)}
+  const OCC = new WeakMap();
+  const lineOcc = (st, a) => { const ck = OCC.get(st); if (ck && ck.a === a && ck.d === D) return ck.r;
+    let occ = 0, open = false, cont = false; const tr = st.tr || [], once = (st.p || []).some(p => p === 'once_per_match' || p === 'once_per_war');
+    tr.forEach(t => { const k = t.split(':')[0];
+      if (OPEN_TR.has(k)) open = true;
+      else if (k === 'on_use') occ += (L.slotUses(a.c)[a.s] || 0);
+      else if (k === 'static') { if (staticOpen(st)) open = true; else cont = true; }
+      else occ += TRIG_OCC[k] != null ? TRIG_OCC[k] : 0.8; });
+    if (once) occ = Math.min(occ, 0.85); if (GATED_RE.test(st.t || '') || (st.co || []).includes('self_state:Charged')) occ = Math.min(occ, 1.5);
+    const r = { occ: occ + (open ? IMP.open : 0), open, cont: cont && !open && !occ }; OCC.set(st, { a, d: D, r }); return r; };
+  // effects an enemy usually holds when a clear / steal / flip hits it
+  const foeBuffs = (n, open) => { const avg = open ? IMP.buffsOpen : IMP.buffsTurn; return n == null ? 1 : n >= 99 ? avg : Math.min(n, avg + 0.6); };
+  const ownNegs = n => n == null ? 1 : n >= 99 ? 2 : Math.min(n, 2.4);
+  // value of one action on ONE target, per occurrence (sign: + good for the owner's side)
+  const actPer = (x, o) => { const v = x.v, es = x.e || [], n = x.n, foe = (x.tg || []).some(isFoe), pct = x.pct != null ? Math.abs(x.pct) : null;
+    switch (v) {
+      case 'apply': case 'gain': { const ws = [], bs = []; es.forEach(e => { if (e === '*positive' || e === '*negative') return; const deb = isDeb(e);
+          if (foe && !deb && D.effects[e] !== 'special') return; if (!foe && deb) return;
+          let w = e === 'Revive Once' ? 6 + 10 * Math.min(100, pct || 40) / 100 : fxv(e) * Math.max(durF(x.dur), stackF(e, n || 1));
+          if (foe && deb) w *= o.land; ws.push(w); bs.push(fxv(e) * (foe && deb ? o.land : 1)); }); o.base = dimSum(bs); return dimSum(ws); }
+      case 'clear': { let s = 0;
+        if (foe) es.forEach(e => { if (e === '*positive') s += 1.5 * foeBuffs(n, o.open); else if (e === 'Revive Once') s += fxv(e) * (o.open ? 0.3 : 0.1); else if (!isDeb(e)) s += fxv(e) * 0.45; });
+        else es.forEach(e => { if (e === '*negative') s += 1.1 * ownNegs(n); else if (isDeb(e)) s += fxv(e) * 0.45; });
+        return s; }
+      case 'steal': case 'copy': { if (!foe) return 0; let s = 0; es.forEach(e => { if (e === '*positive') s += 1.5 * foeBuffs(n, o.open); else if (e === 'Revive Once') s += fxv(e) * (o.open ? 0.3 : 0.1); else if (!isDeb(e)) s += fxv(e) * 0.45; });
+        return s * (v === 'steal' ? 1.6 : 0.6); }
+      case 'flip': if (foe) return 2.2 * (x.dir === 'pos2neg' || es.includes('*positive') ? foeBuffs(n, o.open) : Math.max(1, es.length) * 0.5) * o.land;
+        return x.dir === 'neg2pos' || es.includes('*negative') ? 1.8 * ownNegs(n) : 0;
+      case 'transfer': return 2 * ownNegs(n);
+      case 'spread': return foe ? 1.4 * Math.min(n || 1, 3) * o.land : 0;
+      case 'prolong': case 'shorten': return 0.9 * Math.min(n || 1, 3);
+      case 'strip': return 0.6 * Math.min(n || 1, 3);
+      case 'heal': return foe ? 0 : Math.min(pct || 20, 100) / 100 * 6 * 0.6;
+      case 'barrier': return foe ? 0 : Math.min(pct || 20, 100) / 100 * 7;
+      case 'revive': return foe ? 0 : (6 + 10 * Math.min(pct || 30, 100) / 100) * 0.7;
+      case 'speedbar_fill': return foe ? 0 : Math.min(pct || 20, 100) / 100 * 4.5;
+      case 'speedbar_reduce': return foe ? Math.min(pct || 20, 100) / 100 * 4.5 : 0;
+      case 'energy_gain': return foe ? 0 : Math.min(n || 1, 4) * 1.5;
+      case 'energy_reduce': return foe ? Math.min(n || 1, 4) * 1.5 : 0;
+      case 'assist': return Math.min(n || 1, 4) * 2.5;
+      case 'bonus_attack': case 'repeat': return 2;
+      case 'damage_mod': return x.sign < 0 ? 0 : Math.min(pct || 25, 200) / 100 * 1.2;
+      case 'attack': case 'chain': return Math.min(pct || 100, 600) / 100 * IMP.dmg[o.mode] + (x.mh ? 1.5 : 0);
+      case 'damage': return 1;
+      case 'summon': return 4;
+      case 'mind_control': return 7 * o.land;
+      case 'reposition': return 0.5;
+      case 'stat': { if (x.neg) return 0; const sv = STATV[x.stat] != null ? STATV[x.stat] : 2; const p = Math.min((pct || 0) * (o.per || 1), STATCAP[x.stat] || 100) / 100;
+        const good = (x.sign == null || x.sign > 0) !== foe; return (good ? 1 : -0.5) * sv * p * ((x.vs || []).length ? 0.5 : 1); }
+      case 'deny': { let s = 0; const w = x.what || [];
+        if (foe) { es.forEach(e => { if (!isDeb(e)) s += fxv(e) * IMP.rely * 2; }); w.forEach(k => { s += ({ speedbar_fill: 3, revive: 3, heal: 1.5, speed_change: 1, maxhp_change: 0.5 })[k] || 0; }); return s; }
+        es.forEach(e => { s += isDeb(e) ? fxv(e) * 0.5 : -fxv(e) * 0.3; }); w.forEach(k => { s += ({ speedbar_reduce: 2, speed_change: 1, maxhp_change: 0.5, revive: -2, speedbar_fill: -1 })[k] || 0; });
+        return s; }
+      default: return 0;
+    } };
+  L.actPer = actPer;
+  // enemies an enemy-side action reaches
+  const foeReach = x => { const tg = x.tg || []; if (tg.includes('enemy_all')) return 5; if (x.max) return 1 + Math.min(x.max, 4); if (tg.includes('enemy_adjacent')) return 2; return 1; };
+  // teammates an own-side action reaches when the team isn't known (kit read): a team-wide buff reaches 4, a trait buff 3
+  const ownReachGuess = (x, owner) => { let n = 0; const tg = x.tg || [];
+    if (tg.includes('self') || tg.includes('self+allies')) n += 1;
+    if (tg.includes('allies_all') || tg.includes('self+allies') || tg.includes('all_chars')) n += 4;
+    else if (tg.includes('allies_trait')) n += 3; else if (tg.includes('allies_adjacent')) n += 1.6; else if (tg.some(t => t === 'ally_named' || t === 'ally_pick' || t === 'ally_random')) n += 1;
+    if (tg.includes('summon')) n += 1; return n; };
+  // per-ally / per-character scaling of a line in this team
+  const perMult = (st, owner, team) => { let m = 1; (st.co || []).forEach(c => { if (!c.startsWith('per:')) return; const [names, unit] = c.slice(4).split('|');
+      if (/enem/i.test(unit || '')) { m *= 1.5; return; } const neg = /^non-/i.test(names);
+      const tids = splitNames(String(names).replace(/^non-/i, '').replace(/^(?:non-summoned|non-minion)\s+/i, '')).map(L.traitIdOf).filter(Boolean);
+      const allies = team ? (tids.length ? countAllies(team, owner, tids, neg) : team.filter(x => x && x !== owner).length) : 3;
+      m *= Math.max(0.5, /all(y|ies)/i.test(unit || '') ? allies : allies + (tids.some(t => L.hasTrait(owner, t)) ? 1 : 0)); }); return m; };
+  // effects the team puts on enemies / gives each member (for "needs Defense Down on the target", "while this character has Charged")
+  const SUPC = new Map();
+  const support = (team, lines) => { const key = (team || []).join(','); if (SUPC.d !== D) { SUPC.clear(); SUPC.d = D; } if (SUPC.has(key) && SUPC.get(key).lines === lines) return SUPC.get(key);
+    const foe = new Set(), own = {}; L.liveActions(lines).forEach(A => { const x = A.x;
+      if (['apply', 'spread', 'transfer'].includes(x.v) && A.sides.has('enemy')) (x.e || []).forEach(e => foe.add(e));
+      if (x.v === 'flip' && x.dir === 'pos2neg') foe.add('*negative');
+      if (['apply', 'gain', 'prolong'].includes(x.v) && (A.sides.has('self') || A.sides.has('ally'))) L.recipients(A, team).forEach(m => (x.e || []).forEach(e => { (own[m] = own[m] || new Set()).add(e); })); });
+    const r = { lines, foe, own }; if (SUPC.size > 4000) SUPC.clear(); SUPC.set(key, r); return r; };
+  // reliability of a line in this team (0 when switched off)
+  const lineRel = (l, sup) => { const st = l.s, ev = l.ev; let r = ev.st === 'active' ? 1 : ev.st === 'enemy' ? 0.55 : 0; if (!r) return 0;
+    (st.co || []).forEach(c => { const k = c.split(':')[0], rest = c.slice(c.indexOf(':') + 1).split('|')[0];
+      if (k === 'chance') r *= Math.min(100, +rest || 50) / 100;
+      else if (k === 'target_state') r *= sup && (sup.foe.has(rest) || (rest === 'Defense Down' && sup.foe.has('*negative'))) ? 0.9 : 0.6;
+      else if (k === 'self_state') r *= sup && sup.own[l.id] && sup.own[l.id].has(rest) ? 0.9 : 0.6;
+      else if (k === 'hp_state') r *= 0.55; else if (k === 'else_branch') r *= 0.6; else if (k === 'count_generic') r *= 0.85; else if (k === 'target_trait') r *= 0.45; });
+    return r; };
+  const LANDC = new WeakMap();
+  const landOf = a => { let v = LANDC.get(a); if (v != null) return v; const P = new Set(a.S.flatMap(s => s.p || [])); v = P.has('unresistable') ? 1 : P.has('extra_focus') ? IMP.landF : IMP.land; LANDC.set(a, v); return v; };
+  const ONEC = new WeakMap(); const oneAlly = st => { let v = ONEC.get(st); if (v == null) { v = ONE_ALLY_RE.test(st.t || ''); ONEC.set(st, v); } return v; };
+  /** value of one evaluated line (from L.teamLines) in its team: {v, self, ally, foe, to:{id: v}, open, cont, slot} — null when nothing */
+  L.lineValue = (l, team, mode, sup) => { if (!l || !l.s || l.locked) return null; const st = l.s, a = l.a; mode = mode === 'off' ? 'off' : 'def';
+    const on = mode === 'off' ? L.offActive(st) : !!st.def; if (!on) return null;
+    const rel = lineRel(l, sup); const O = lineOcc(st, a); const out = { v: 0, self: 0, ally: 0, foe: 0, to: {}, open: O.open, cont: O.cont, slot: a.s, rel };
+    if (!rel || (!O.occ && !O.cont)) return out;
+    const blk = IMP.block[a.s] != null ? IMP.block[a.s] : 1, per = (st.co || []).some(c => c.startsWith('per:')) ? perMult(st, l.id, team) : 1, o = { mode, open: O.open, land: landOf(a), per };
+    (st.a || []).forEach(x => { if (x.neg) return; const isStat = x.v === 'stat' || x.v === 'deny';
+      let pv = actPer(x, o); if (!pv) return; if (x.v !== 'stat') pv *= per; if (x.ch) pv *= Math.min(100, x.ch) / 100;
+      const occ = O.cont ? (isStat ? 1 : 0.8) : (isStat && O.occ ? Math.min(1, 0.4 * O.occ) : O.occ);
+      let eachV = pv * occ * rel * blk;
+      if ((x.v === 'apply' || x.v === 'gain') && eachV > 0 && o.base) eachV = Math.min(eachV, o.base * (x.v !== 'stat' ? per : 1) * IMP.cover * rel * blk);
+      const tg = x.tg || [];
+      if (x.v === 'summon') { out.self += eachV; out.v += eachV; return; } // a summon is one more body, wherever it lands
+      if (tg.some(isFoe)) { const n = foeReach(x); out.foe += eachV * n; out.v += eachV * n; return; }
+      const one = oneAlly(st) && tg.some(t => /^ally|^allies/.test(t));
+      if (team && team.filter(Boolean).length > 1) { let rec = L.recipients({ id: l.id, l, x }, team); if (tg.includes('summon')) out.self += eachV;
+        if (one) { const oth = [...rec].filter(m => m !== l.id); if (oth.length > 1) { const sh = eachV / oth.length; rec = new Set([...rec].filter(m => m === l.id)); out.v += eachV; out.ally += eachV; oth.forEach(m => { out.to[m] = (out.to[m] || 0) + sh; }); } }
+        rec.forEach(m => { if (m === l.id) out.self += eachV; else { out.ally += eachV; out.to[m] = (out.to[m] || 0) + eachV; } });
+        out.v += eachV * (rec.size + (tg.includes('summon') ? 1 : 0)); return; }
+      const n = one ? (tg.includes('self') ? 2 : 1) : ownReachGuess(x, l.id); out.self += eachV * Math.min(1, n); out.ally += eachV * Math.max(0, n - 1); out.v += eachV * n; });
+    return out; };
+  /** the whole team's impact: {total, self, ally, foe, open, passive, by:{id: v}, gives:{id: v}, gets:{id: v}, lines:[{l, r}]} (cached) */
+  L.teamImpact = (team, lens, mode) => { const t = (team || []).slice(0, 5); const lines = L.teamLines(t, lens || 'own', null, mode === 'off' ? 'off' : undefined); const sup = support(t, lines);
+    const out = { total: 0, self: 0, ally: 0, foe: 0, open: 0, passive: 0, by: {}, gives: {}, gets: {}, lines: [] };
+    lines.forEach(l => { const r = L.lineValue(l, t, mode, sup); if (!r || !r.v) return; out.lines.push({ l, r }); out.total += r.v; out.self += r.self; out.ally += r.ally; out.foe += r.foe;
+      if (r.open) out.open += r.v; if (r.slot === 'passive') out.passive += r.v; out.by[l.id] = (out.by[l.id] || 0) + r.v; out.gives[l.id] = (out.gives[l.id] || 0) + r.ally;
+      Object.entries(r.to).forEach(([m, v]) => { out.gets[m] = (out.gets[m] || 0) + v; }); });
+    return out; };
+  // a member's own lines in a team, by line — for "what this teammate switches on / boosts for X"
+  const ownVal = (t, lens, id) => { const I = L.teamImpact(t, lens); const m = new Map(); I.lines.forEach(({ l, r }) => { if (l.id === id) m.set(l.a.n + '#' + l.i, { l, r }); }); return m; };
+  /** what affects X in this team, biggest first: direct effects that land on X (buffs, heals, stats, revives, Speed Bar,
+   *  energy…) and X's own lines each teammate switches on (unlock), sets up / feeds (setup) or scales (scale) — the part that
+   *  makes X itself stronger, not what X hands on to others. onlyFrom: just that teammate. -> [{from, kind, v, l, label}] */
+  L.impactOn = (team, X, lens, onlyFrom) => { lens = lens || 'own'; const t = (team || []).slice(0, 5); if (!X || !t.includes(X)) return []; const I = L.teamImpact(t, lens); const out = [];
+    I.lines.forEach(({ l, r }) => { if (l.id === X || !r.to[X] || (onlyFrom && l.id !== onlyFrom)) return; out.push({ from: l.id, kind: 'direct', v: r.to[X], l, label: L.lineGist(l.s) }); });
+    const base = ownVal(t, lens, X);
+    t.forEach((Y, i) => { if (!Y || Y === X || (onlyFrom && Y !== onlyFrom)) return; const t2 = t.slice(); t2[i] = null; const w = ownVal(t2, lens, X);
+      base.forEach(({ l, r }, k) => { const o = w.get(k), on0 = !!(o && o.r.rel); let d, kind;
+        if (!on0) { d = r.v; kind = 'unlock'; } else { d = (r.self + r.foe) - (o.r.self + o.r.foe); kind = o.r.rel < r.rel - 1e-6 ? 'setup' : 'scale'; }
+        if (d < 0.05) return;
+        out.push({ from: Y, kind, v: d, l, label: (kind === 'unlock' ? 'switches on: ' : kind === 'setup' ? 'sets up: ' : 'scales: ') + L.lineGist(l.s) }); }); });
+    L.interactions(t, lens).forEach(k => { if (k.kind === 'conflict' && k.to === X && k.from !== X && (!onlyFrom || k.from === onlyFrom)) out.push({ from: k.from, kind: 'conflict', v: -3, l: k.ref, label: k.label }); });
+    return out.sort((a, b) => b.v - a.v); };
+  /** what X does for each teammate (mirror of impactOn) -> [{to, kind, v, l, label}] */
+  L.impactBy = (team, X, lens) => { const t = (team || []).slice(0, 5); const out = []; t.forEach(Y => { if (!Y || Y === X) return; L.impactOn(t, Y, lens).forEach(e => { if (e.from === X) out.push(Object.assign({ to: Y }, e)); }); }); return out.sort((a, b) => b.v - a.v); };
+  // short plain-words gist of a line: its first clause, trimmed
+  L.lineGist = st => { const t = String((st && st.t) || '').replace(/\s+/g, ' ').trim(); return t.length > 110 ? t.slice(0, 107).replace(/\s+\S*$/, '') + '…' : t; };
+  // ---- a character's kit impact, read with its own team around it (the strongest members of its most specific team)
+  const CTEAM = new Map();
+  L.charTeam = (id, lens) => { lens = lens === 'max' ? 'max' : 'own'; const k = id + '|' + lens; if (CTEAM.d !== D) { CTEAM.clear(); CTEAM.d = D; } if (CTEAM.has(k)) return CTEAM.get(k);
+    const c = D.byId[id]; let t = [id];
+    if (c) { const tts = (c.tr || []).filter(tid => { const tr = D.traits[tid]; return tr && tr.cat === 'Traits' && (tr.m || []).filter(m => D.byId[m]).length >= 3 && (tr.m || []).length <= 16; })
+        .sort((a, b) => D.traits[a].m.length - D.traits[b].m.length);
+      if (tts.length) { const ms = D.traits[tts[0]].m.filter(m => m !== id && D.byId[m] && (lens === 'max' || D.byId[m].owned)).sort((a, b) => L.charPow(b) - L.charPow(a)).slice(0, 4); t = [id, ...ms]; } }
+    while (t.length < 5) t.push(null); CTEAM.set(k, t); return t; };
+  const CIMP = new Map();
+  /** -> {v, open, passive, ally, foe, self, lines:[{l, r}] (own lines, biggest first), team} */
+  L.charImpact = (id, lens) => { lens = lens === 'max' ? 'max' : 'own'; const k = id + '|' + lens; if (CIMP.d !== D) { CIMP.clear(); CIMP.d = D; } if (CIMP.has(k)) return CIMP.get(k);
+    const t = L.charTeam(id, lens), solo = t.filter(Boolean).length < 2; const I = solo ? null : L.teamImpact(t, lens);
+    let ls; if (I) ls = I.lines.filter(x => x.l.id === id); else { const lines = L.teamLines([id], lens); const sup = support([id], lines); ls = lines.map(l => ({ l, r: L.lineValue(l, null, 'def', sup) })).filter(x => x.r && x.r.v); }
+    const o = { v: 0, open: 0, passive: 0, ally: 0, foe: 0, self: 0, team: t, lines: ls.slice().sort((a, b) => b.r.v - a.r.v) };
+    ls.forEach(({ r }) => { o.v += r.v; if (r.open) o.open += r.v; if (r.slot === 'passive') o.passive += r.v; o.ally += r.ally; o.foe += r.foe; o.self += r.self; });
+    ['v', 'open', 'passive', 'ally', 'foe', 'self'].forEach(q => { o[q] = Math.round(o[q] * 10) / 10; }); CIMP.set(k, o); return o; };
+  /** who affects X — every character ranked by what their kit would do for X: direct effects on X (with that character's own
+   *  team around them, as if X were in it) + X's own lines they switch on / scale. opts.team: read inside this team instead
+   *  (the candidate takes opts.slot or the first free slot). -> [{id, v, top:[{v, label, kind, l}]}] biggest first, only v > 0 */
+  L.impactFind = (X, lens, opts) => { opts = opts || {}; lens = lens || 'own'; const out = []; const xc = D.byId[X]; if (!xc) return out;
+    const pool = opts.pool ? opts.pool.filter(id => D.byId[id]) : D.chars.filter(c => lens !== 'own' || c.owned || opts.all).map(c => c.id);
+    const team = opts.team ? opts.team.slice(0, 5) : null; while (team && team.length < 5) team.push(null);
+    const slot = team ? (opts.slot != null ? opts.slot : team.findIndex(x => !x)) : -1;
+    pool.forEach(id => { if (id === X || (team && team.includes(id))) return; let t;
+      if (team) { if (slot < 0) return; t = team.slice(); t[slot] = id; }
+      else { t = L.charTeam(id, lens).slice(); const j = t.indexOf(X); if (j < 0) { const k = t.findIndex((m, i) => i > 0 && !m); t[k >= 0 ? k : 4] = X; } }
+      const e = L.impactOn(t, X, lens, id).filter(z => z.v > 0); const v = e.reduce((s, z) => s + z.v, 0); if (v < (opts.min != null ? opts.min : 0.5)) return;
+      out.push({ id, v: Math.round(v * 10) / 10, top: e.slice(0, 4) }); });
+    return out.sort((a, b) => b.v - a.v); };
+  // ---- what a line is, for the Team view's filters: when it fires and what kind of thing it does
+  // when: open (On Spawn / start of match) · always (always-on passive) · use (basic / special / ultimate) · turn (on a turn) · react (reactions)
+  // kinds: protect · heal · control · strip · speed · damage · stats · deny
+  const TURN_TR = new Set(['turn_self', 'turn_end_self', 'before_turn', 'turn_any', 'turn_end_any', 'turn_enemy', 'turn_ally', 'first_turn']);
+  L.lineTags = st => { if (!st) return { when: 'react', kinds: [] }; const tr = (st.tr || []).map(t => t.split(':')[0]);
+    const when = L.isOpening(st) ? 'open' : tr.includes('on_use') ? 'use' : tr.some(t => TURN_TR.has(t)) ? 'turn' : tr.includes('static') ? 'always' : 'react';
+    const K = new Set(); (st.a || []).forEach(x => { if (x.neg) return; const foe = (x.tg || []).some(isFoe), v = x.v, es = x.e || [];
+      if (v === 'attack' || v === 'chain' || v === 'bonus_attack' || v === 'repeat' || v === 'damage' || v === 'damage_mod') K.add('damage');
+      else if (v === 'stat') K.add('stats');
+      else if (v === 'deny') K.add(foe ? 'deny' : 'protect');
+      else if (v === 'heal' || v === 'revive' || (!foe && v === 'flip') || (!foe && v === 'clear') || v === 'transfer') K.add('heal');
+      else if (v === 'barrier') K.add('protect');
+      else if (foe && (v === 'clear' || v === 'steal' || v === 'copy' || v === 'flip')) K.add('strip');
+      else if (v === 'speedbar_fill' || v === 'energy_gain' || v === 'assist') K.add('speed');
+      else if (v === 'speedbar_reduce' || v === 'energy_reduce' || v === 'mind_control' || v === 'spread' || (foe && es.length && (v === 'apply' || v === 'prolong'))) K.add('control');
+      else if ((v === 'apply' || v === 'gain' || v === 'prolong') && es.length) { es.forEach(e => { if (e === 'Revive Once' || e === 'Regeneration' || e === 'Minor Regeneration' || e === 'Repair') K.add('heal');
+          else if (e === 'Speed Up' || e === 'Assist Now' || e === 'Counter') K.add('speed'); else K.add('protect'); }); } });
+    return { when, kinds: [...K] }; };
+  L.WHEN = [['open', 'Opening', 'On Spawn / start of match — before the attacker moves'], ['always', 'Always on', 'passive auras and restrictions'], ['use', 'Abilities', 'basic, special, ultimate'], ['turn', 'On a turn', 'own / any / enemy turn'], ['react', 'Reactions', 'when attacked, on death, health…']];
+  L.KINDS = [['protect', 'Protect & buff'], ['heal', 'Heal, revive, cleanse'], ['control', 'Control & debuff'], ['strip', 'Strip enemy buffs'], ['speed', 'Speed, energy, assists'], ['deny', 'Restrict enemies'], ['stats', 'Stats'], ['damage', 'Damage']];
+  // weight of one interaction link by the size of what it moves (1 = a typical link)
+  const BYL = new WeakMap();
+  L.linkMag = (k, team, lens) => { if (!k || !k.ref || !k.ref.s) return 1; const I = L.teamImpact(team, lens), f = k.ref; let M = BYL.get(I); if (!M) { M = new Map(); I.lines.forEach(x => { M.set(x.l, x); M.set(x.l.id + '|' + x.l.a.n + '|' + x.l.i, x); }); BYL.set(I, M); }
+    const hit = M.get(f) || M.get(f.id + '|' + (f.a && f.a.n) + '|' + f.i);
+    if (!hit) return 0.35; const r = hit.r; const v = (k.kind === 'support' || k.kind === 'aura') ? (r.to[k.to] || 0) / IMP.refTo : r.v / IMP.refLine;
+    return Math.max(0.35, Math.min(2.5, v)); };
+
   // v66 speed: the war plan scores the same lineups many times — memoize the pure scorers per data/counters load
   const memo = (fn, keyf) => { const m = new Map(); return function () { if (m.d !== D || m.c !== C) { m.clear(); m.d = D; m.c = C; }
     const k = keyf.apply(null, arguments); if (k == null) return fn.apply(this, arguments); if (m.has(k)) return m.get(k); const v = fn.apply(this, arguments); if (m.size > 40000) m.clear(); m.set(k, v); return v; }; };
   const tkey = t => (t || []).filter(Boolean).slice().sort().join(',');
   L.teamScore = memo(L.teamScore, (t, lens, o) => tkey(t) + '|' + lens + '|' + (o ? JSON.stringify(o) : '') + '|' + !!(L.ROSTER && L.ROSTER.on));
   L.interactions = memo(L.interactions, (t, lens) => tkey(t) + '|' + lens);
+  L.teamImpact = memo(L.teamImpact, (t, lens, mode) => (t || []).slice(0, 5).join(',') + '|' + (lens || 'own') + '|' + (mode || ''));
+  L.impactOn = memo(L.impactOn, (t, X, lens, f) => (t || []).slice(0, 5).join(',') + '|' + X + '|' + (lens || 'own') + '|' + (f || ''));
+  L.charImpact = memo(L.charImpact, (id, lens) => id + '|' + (lens === 'max' ? 'max' : 'own'));
   L.teamStrength = memo(L.teamStrength, (t, o) => tkey(t) + '|' + ((o || {}).floorPct) + '|' + JSON.stringify((o || {}).src || {}) + '|' + !!(L.ROSTER && L.ROSTER.on));
   if (typeof module !== 'undefined' && module.exports) module.exports = L; else root.L = L;
 })(typeof window !== 'undefined' ? window : globalThis);
