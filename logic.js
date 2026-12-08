@@ -1778,9 +1778,11 @@
   // matchup it has rated, then Marvel Church; other sources only when they come from Diamond 3+ whale / kraken play.
   let DB = null;
   L.initDb = db => {
-    if (!db || !db.meta || db.meta.kind !== 'msfdb') { DB = null; L.initCounters(null); return null; }
+    if (!db || !db.meta || db.meta.kind !== 'msfdb') { DB = null; L.initCounters(null); L.initWarMeta(null); return null; }
     if (!L.initCounters(db)) { DB = null; return null; }
-    DB = { meta: db.meta, holds: db.holds || [], notes: db.notes || [], roles: db.roles || [], teams: db.teams || {}, offense: db.offense || [], pnotes: db.pnotes || {}, held: db.held || [], lab: db.lab || null };
+    DB = { meta: db.meta, holds: db.holds || [], notes: db.notes || [], roles: db.roles || [], teams: db.teams || {}, offense: db.offense || [], pnotes: db.pnotes || {}, held: db.held || [], lab: db.lab || null, war: db.war || null, warx: db.warx || null };
+    // v75: Scopely's war stats (top 1,000 defenses / offenses, battles + wins) come with the database again — official holds / wins
+    L.initWarMeta(db.war && Array.isArray(db.war.def) ? { def: db.war.def, off: db.war.off, fetched: db.war.fetched, src: db.war.src } : null);
     // Marvel Church team breakdowns are the base for ISO-8: each member's first listed class gets the Marvel Church nudge, the
     // alternatives a smaller one, inside the v69 rules (keep close-enough classes, switch costs, at most 3 switches). A fixed
     // community set (ISO_KNOWN) only comes from a priority source — none yet; the Boilon's Savage Land set has no league stated.
@@ -2017,8 +2019,6 @@
     // all ten defenders checked read ×1.137–1.141 (Retcon 16.77M → 19.10M)
     powK: 0.926,
     layouts: {
-      heli: { name: 'Helicarrier', dims: '3 × 4', cols: 3, floors: [0, 1, 2, 3], until: '2026-12-06',
-        arr: ['FD1', 'FD2', 'FD3', 'Cargo', 'Security', 'Hangar', 'Engineering', 'Medbay', 'Armory', 'Reactor', 'Bridge', 'Barracks'] },
       doom: { name: 'Doom tower', dims: '2 × 6', cols: 2, floors: [0, 1, 2, 3, 4, 5], from: '2026-12-06',
         // known issue (official): Grand Hall (Flight Deck 3) is locked on Floor 2 the first week
         arr: ['FD1', 'FD2', 'Cargo', 'Security', 'FD3', 'Hangar', 'Engineering', 'Medbay', 'Armory', 'Reactor', 'Bridge', 'Barracks'], locked: { FD3: 4 } }
@@ -2096,7 +2096,7 @@
       defMods: on.filter(m => m.kind === 'def'), offMods: on.filter(m => m.kind === 'off'), tokens: on.reduce((t, m) => t + m.cost, 0), open, bad };
   };
   // grid helpers: cell index -> floor/row/col; adjacency = up/down/left/right
-  L.warGrid = kind => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.heli; const cols = Lo.cols, rows = Lo.floors.length;
+  L.warGrid = kind => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.doom; const cols = Lo.cols, rows = Lo.floors.length;
     return { cols, rows, floorOf: i => Lo.floors[Math.floor(i / cols)], adj: i => { const r = Math.floor(i / cols), c = i % cols, o = [];
       if (r > 0) o.push(i - cols); if (r < rows - 1) o.push(i + cols); if (c > 0) o.push(i - 1); if (c < cols - 1) o.push(i + 1); return o; } }; };
   // what applies to DEFENDING squads in roomId: floor bonus, [ROOM] rule of that room, [ADJACENT] rules of neighbours (and
@@ -2127,7 +2127,7 @@
     { n: 'Pillar of Power', t: 'Security and Engineering stacked in one column with the Bridge underneath.' },
     { n: 'Basement globals', t: 'The global rooms (Barracks this season) at the back, so attackers have to dig to reach them.' },
     { n: '4 corners', t: 'Valuable rooms spread to the corners, forcing attackers to tunnel down several columns.' }];
-  L.warRoomName = (kind, rid) => { const R = L.WAR.rooms[rid] || {}; return kind === 'doom' && R.doom ? R.doom : R.n || rid; };
+  L.warRoomName = (kind, rid) => { const R = L.WAR.rooms[rid] || {}; return R.doom || R.n || rid; };
   // one defending squad in war: per member base-stat % (floor + season trait rule) and Damage/Armor/Resist/Focus % (Defensive
   // Surge if that squad carries it); war power ≈ power × (1 + K × base-stat %). Stats stack additively (assumption).
   L.warDefense = (team, ctx) => {
@@ -2565,8 +2565,8 @@
       R.rule.forEach(ru => { const hit = ru.sc === 'global' || (rid === room && ru.sc !== 'global') || (ru.sc === 'adj' && nb.has(rid));
         if (hit) out.push(Object.assign({ from: rid }, ru)); }); });
     return out; };
-  L.defaultNeighbors = (kind, room) => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.heli, i = Lo.arr.indexOf(room); return i < 0 ? [] : L.warGrid(kind).adj(i).map(j => Lo.arr[j]); };
-  L.defaultFloor = (kind, room) => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.heli, i = Lo.arr.indexOf(room); return i < 0 ? 0 : L.warGrid(kind).floorOf(i); };
+  L.defaultNeighbors = (kind, room) => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.doom, i = Lo.arr.indexOf(room); return i < 0 ? [] : L.warGrid(kind).adj(i).map(j => Lo.arr[j]); };
+  L.defaultFloor = (kind, room) => { const Lo = L.WAR.layouts[kind] || L.WAR.layouts.doom, i = Lo.arr.indexOf(room); return i < 0 ? 0 : L.warGrid(kind).floorOf(i); };
   // where each character is used: defense squads (first `slots`), reinforcements, attack teams
   L.usage = (plan, slots, reinf, atk) => { const m = new Map(), add = (id, u) => { if (!id) return; if (!m.has(id)) m.set(id, []); m.get(id).push(u); };
     (plan || []).slice(0, slots).forEach((t, i) => (t || []).forEach(id => add(id, { k: 'def', i })));
@@ -4080,6 +4080,22 @@
     const cov = L.coverage(t, lens), miss = ['Taunt', 'Heal', 'Cleanse allies', 'Revive', 'Immunity'].filter(n => { const c = cov.find(z => z.name === n); return c && !c.who.length; });
     if (miss.length) out.push('Missing: ' + miss.join(', ') + '.'); if (sc.s.dormant) out.push(`${sc.s.dormant} line${sc.s.dormant > 1 ? 's' : ''} switched off.`); if (sc.conflicts) out.push(`${sc.conflicts} conflict${sc.conflicts > 1 ? 's' : ''} between kits.`);
     return out; };
+  // ================================================================== v75 REAL WARS (Scopely war stats in msfdb.war + build/war_analyze.js in msfdb.warx)
+  L.warx = () => (DB && DB.warx) || null;
+  L.warFetched = () => (DB && DB.war && DB.war.fetched) || null;
+  /** Wilson lower bound of a rate (95%): a hold rate you can lean on given how many battles back it */
+  L.wilson = (w, n, z) => { z = z || 1.96; if (!n) return 0; const p = w / n, d = 1 + z * z / n; return (p + z * z / (2 * n) - z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / d; };
+  /** official lineups sharing `min`+ members with this one (kind 'def' holds / 'off' wins): who comes in / goes out, rate, battles,
+   *  whether every member is in Andrew's roster. Best first by the lower bound. */
+  L.realNear = (team, kind, min) => { if (!WM) return []; kind = kind || 'def'; min = min || 3; const ids = (team || []).filter(Boolean); if (ids.length < min) return []; const set = new Set(ids), key = ids.slice().sort().join(',');
+    const list = kind === 'off' ? WM.off : WM.def; const out = [];
+    list.forEach(([sq, t, w]) => { const sh = sq.filter(x => set.has(x)).length; if (sh < min || t < 300) return; const ex = sq.slice().sort().join(',') === key;
+      out.push({ sq, t, w, rate: Math.round(1000 * w / t) / 10, lb: Math.round(1000 * L.wilson(w, t)) / 10, shared: sh, exact: ex, in: sq.filter(x => !set.has(x)), out: ids.filter(x => !sq.includes(x)), can: sq.every(x => D.byId[x] && D.byId[x].owned) }); });
+    return out.sort((a, b) => b.lb - a.lb); };
+  /** this exact lineup's rank among the official top 1,000 (by battles) — null when it isn't there */
+  L.realRank = (team, kind) => { if (!WM) return null; const ids = (team || []).filter(Boolean); if (ids.length !== 5) return null; const key = ids.slice().sort().join(','); const list = kind === 'off' ? WM.off : WM.def;
+    const i = list.findIndex(([sq]) => sq.slice().sort().join(',') === key); if (i < 0) return null; const [sq, t, w] = list[i]; const better = list.filter(([, tt, ww]) => tt >= 300 && ww / tt > w / t).length;
+    return { usage: i + 1, n: list.length, t, w, rate: Math.round(1000 * w / t) / 10, lb: Math.round(1000 * L.wilson(w, t)) / 10, better }; };
   // ================================================================== v74 BATTLE-SIM LAB + TURN PLAN
   // Lab (msfdb.lab, build/lab_*.js): the sim checked against Scopely's war stats, the community's hybrids re-run, and every
   // workshop idea for Andrew's squads tested vs the 12 most-used war offenses + each squad's listed counters.
