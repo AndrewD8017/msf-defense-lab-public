@@ -1780,7 +1780,7 @@
   L.initDb = db => {
     if (!db || !db.meta || db.meta.kind !== 'msfdb') { DB = null; L.initCounters(null); return null; }
     if (!L.initCounters(db)) { DB = null; return null; }
-    DB = { meta: db.meta, holds: db.holds || [], notes: db.notes || [], roles: db.roles || [], teams: db.teams || {}, offense: db.offense || [], pnotes: db.pnotes || {}, held: db.held || [] };
+    DB = { meta: db.meta, holds: db.holds || [], notes: db.notes || [], roles: db.roles || [], teams: db.teams || {}, offense: db.offense || [], pnotes: db.pnotes || {}, held: db.held || [], lab: db.lab || null };
     // Marvel Church team breakdowns are the base for ISO-8: each member's first listed class gets the Marvel Church nudge, the
     // alternatives a smaller one, inside the v69 rules (keep close-enough classes, switch costs, at most 3 switches). A fixed
     // community set (ISO_KNOWN) only comes from a priority source — none yet; the Boilon's Savage Land set has no league stated.
@@ -3309,9 +3309,10 @@
     return own[Math.min(10, own.length - 1)] || null; };
   const TPL = new Map();
   // a unit template: stats + the ability lines live for that side (attackers: WAR OFFENSE / all-mode lines; defenders: WAR DEFENSE)
-  const simTpl = (id, side) => { const k = id + '|' + side; if (TPL.d !== D) { TPL.clear(); TPL.d = D; } if (TPL.has(k)) return TPL.get(k);
+  // v74: SIM.maxKits = every unit plays its full kit (validation against the global war stats); stats still from the roster / stand-in
+  const simTpl = (id, side) => { const mx = SIM.maxKits === true || SIM.maxKits === side, k = id + '|' + side + (mx ? '|M' : ''); if (TPL.d !== D) { TPL.clear(); TPL.d = D; } if (TPL.has(k)) return TPL.get(k);
     const c = D.byId[id] || {}, ro = c.ro || {}, own = !!(ro.st && ro.st.health), si = own ? null : standIn(id), st = own ? ro.st : ((si && si.ro.st) || {});
-    const ab = {}; L.abilities(id, own ? 'own' : 'max').forEach(x => { const a = x.a || {}; if (own && x.ownLocked) return;
+    const ab = {}; L.abilities(id, own && !mx ? 'own' : 'max').forEach(x => { const a = x.a || {}; if (own && !mx && x.ownLocked) return;
       const steps = (x.steps || []).filter(s => !s.miss && (side === 'def' ? !!s.def : L.offActive(s)));
       ab[a.s] = { slot: a.s, name: a.n || a.s, cost: a.oen != null ? a.oen : a.en, start: a.ose != null ? a.ose : a.se, steps,
         props: new Set(steps.filter(s => (s.tr || []).includes('on_use') || !(s.tr || []).length).flatMap(s => s.p || [])),
@@ -3352,10 +3353,13 @@
         if (f < r && rnd() > Math.pow(f / Math.max(1, r), SIM.focusExp)) return false; }
       add(t, e, dur, n, u); return true; };
     const buff = (t, e, dur, n) => { if (!t.alive || has(t, 'Disrupted') || t.immune.has('+' + e)) return; if (e === 'Barrier') return; add(t, e, dur, n); };
+    // v74: clears and flips pick their N effects at random (the kits say "clear 2 random positive effects"), so a wide spread of
+    // different buffs protects the important ones — the buff-diversity effect
+    const shuf = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const z = a[i]; a[i] = a[j]; a[j] = z; } return a; };
     const clearFx = (t, which, n, src) => { const pos = which === 'pos'; if (pos && has(t, 'Safeguard')) return; if (!pos && has(t, 'Trauma')) return;
-      Object.keys(t.fx).filter(e => (pos ? SIM_POS : SIM_NEG).has(e)).slice(0, n || 99).forEach(e => delete t.fx[e]); };
+      const ks = Object.keys(t.fx).filter(e => (pos ? SIM_POS : SIM_NEG).has(e)); (n && n < ks.length ? shuf(ks) : ks).slice(0, n || 99).forEach(e => delete t.fx[e]); };
     const flipFx = (t, which, n, src) => { const pos = which === 'pos'; if (pos && has(t, 'Safeguard')) return; if (!pos && has(t, 'Trauma')) return;
-      Object.keys(t.fx).filter(e => (pos ? SIM_POS : SIM_NEG).has(e) && SIM_FLIP[e]).slice(0, n || 99).forEach(e => { const f = t.fx[e]; delete t.fx[e]; add(t, SIM_FLIP[e], f.dur === Infinity ? 2 : f.dur, 1, src); }); };
+      const ks = Object.keys(t.fx).filter(e => (pos ? SIM_POS : SIM_NEG).has(e) && SIM_FLIP[e]); (n && n < ks.length ? shuf(ks) : ks).slice(0, n || 99).forEach(e => { const f = t.fx[e]; delete t.fx[e]; add(t, SIM_FLIP[e], f.dur === Infinity ? 2 : f.dur, 1, src); }); };
     const vsSum = (u, t, k) => u.vs.reduce((s, v) => s + (v.stat === k && v.on.some(e => has(t, e)) ? v.pct : 0), 0);
     // 'per' lines: per:GAMMA|ally (allies with the trait), per:MYSTIC|enemy, per:Defense|Up (stacks of an effect on self)
     const perN = (u, s) => { const c = (s.co || []).find(x => x.startsWith('per:')); if (!c) return 1; const [nm, sd] = c.slice(4).split('|');
@@ -3833,7 +3837,7 @@
     bleed_tick: 'when Bleed ticks', first_use: 'the first use', enemy_gains: 'when enemies gain buffs', ally_gains: 'when allies gain effects', summoned: 'when summoned', on_effect: 'on an effect', first_turn: 'on its first turn' };
   // when a basic / special / ultimate fires: the energy schedule behind L.slotUses
   const useTxt = a => { if (a.s === 'basic') return 'whenever special / ultimate are not ready, plus counters and assists'; const en = a.en != null ? a.en : (a.s === 'special' ? 4 : 6), se = a.se != null ? a.se : 0;
-    return `costs ${en}, starts with ${se}${se >= en ? ' → ready turn 1' : ` → ready turn ${en - se + 1}`}`; };
+    return `costs ${en}, starts with ${se} → ready turn ${Math.max(1, en - se)}`; };
   /** how often a line happens, in words: {occ, open, cont, parts:[[why, number]]} */
   L.occParts = (st, a) => { const O = lineOcc(st, a); const parts = []; const tr = st.tr || [];
     if (O.open) parts.push(['opening — happens before the attacker moves, everyone still up (×' + IMP.open + ')', IMP.open]);
@@ -4076,6 +4080,39 @@
     const cov = L.coverage(t, lens), miss = ['Taunt', 'Heal', 'Cleanse allies', 'Revive', 'Immunity'].filter(n => { const c = cov.find(z => z.name === n); return c && !c.who.length; });
     if (miss.length) out.push('Missing: ' + miss.join(', ') + '.'); if (sc.s.dormant) out.push(`${sc.s.dormant} line${sc.s.dormant > 1 ? 's' : ''} switched off.`); if (sc.conflicts) out.push(`${sc.conflicts} conflict${sc.conflicts > 1 ? 's' : ''} between kits.`);
     return out; };
+  // ================================================================== v74 BATTLE-SIM LAB + TURN PLAN
+  // Lab (msfdb.lab, build/lab_*.js): the sim checked against Scopely's war stats, the community's hybrids re-run, and every
+  // workshop idea for Andrew's squads tested vs the 12 most-used war offenses + each squad's listed counters.
+  L.lab = () => (DB && DB.lab) || null;
+  /** the lab squad sharing 4+ members with this lineup, with its tested picks: {team, meta, ctr, picks, exact, shared} */
+  L.labFor = team => { const lab = L.lab(); const ids = (team || []).filter(Boolean); if (!lab || ids.length < 4) return null; let best = null;
+    (lab.squads || []).forEach(q => { const sh = q.team.filter(x => ids.includes(x)).length; if (sh >= 4 && (!best || sh > best.sh)) best = { q, sh }; });
+    return best ? Object.assign({ exact: best.sh === 5 && ids.length === 5, shared: best.sh }, best.q) : null; };
+  /** how far the sim's ranking of lineups with this character strays from the official war results (percentile; + = sim rates it higher) */
+  L.labBias = id => { const lab = L.lab(); return lab ? (lab.bias || []).find(b => b.id === id) || null : null; };
+  L.labPlug = id => { const lab = L.lab(); return lab ? (lab.plugs || []).find(b => b.id === id) || null : null; };
+  /** turn plan: speed (base, team Speed %, Speed Up at the start, spawn bar fills) → who acts in what order and which ability each
+   *  turn uses (energy: +1 per turn, ultimate when full, else special, else basic — the battle sim's rule). n = actions shown */
+  L.turnPlan = (team, lens, n) => { lens = lens || 'own'; const t = pad5w(team), ids = t.filter(Boolean); if (!ids.length) return { units: [], turns: [] };
+    const sq = L.sequence(t, lens), lines = L.teamLines(t, lens), su = new Map(), perm = {}, first = {}, src = {};
+    const SPAWN = /^(spawn|spawn_last|match_start|until_first_turn)/;
+    L.liveActions(lines).forEach(A => { const x = A.x, st = A.l.s, tr = st.tr || [], co = st.co || []; if ((x.tg || []).some(isFoe)) return;
+      if (['gain', 'apply'].includes(x.v) && (x.e || []).includes('Speed Up') && tr.some(q => SPAWN.test(q))) L.recipients(A, t).forEach(m => { if (!su.has(m)) su.set(m, A.l.id); });
+      if (x.v === 'stat' && x.stat === 'Speed' && (x.sign == null || x.sign > 0) && x.pct && tr.some(q => q === 'static' || SPAWN.test(q)) && !co.some(c => /state|hp_|else|chance|per:|count/.test(c))) {
+        const fo = /until (?:this character's|their|its) first turn/i.test(st.t || ''); L.recipients(A, t).forEach(m => { const o = fo ? first : perm; o[m] = (o[m] || 0) + x.pct; (src[m] = src[m] || []).push({ from: A.l.id, pct: x.pct, first: fo }); }); } });
+    const abOf = id => { const o = {}; (D.ab[id] || []).filter(a => a.k === 'standard').forEach(a => { if (a.s === 'special' || a.s === 'ultimate') { const en = lens === 'own' && a.oen != null ? a.oen : a.en, se = lens === 'own' && a.ose != null ? a.ose : a.se;
+      o[a.s] = { en: en != null ? en : (a.s === 'special' ? 4 : 6), se: se || 0, name: a.n || a.s }; } else if (a.s === 'basic') o.basic = { name: a.n || 'Basic' }; }); return o; };
+    const U = sq.order.map(o => { const base = o.speed || 100, p = Math.min(200, perm[o.id] || 0), f1 = first[o.id] || 0, up = su.has(o.id) ? 1.5 : 1, ab = abOf(o.id);
+      return { id: o.id, speed: base, perm: p, first: f1, src: src[o.id] || [], speedUp: su.get(o.id) || null, eff1: base * (1 + (p + f1) / 100) * up, eff: base * (1 + p / 100) * up, effLate: base * (1 + p / 100),
+        fill: Math.min(100, o.fill || 0), ab, en: { special: ab.special ? ab.special.se : 0, ultimate: ab.ultimate ? ab.ultimate.se : 0 }, turns: 0 }; });
+    // Speed Up from the start lasts ~2 of the unit's turns; "until its first turn" bonuses only speed up the first one
+    const ev = []; U.forEach(u => { let time = (100 - u.fill) / u.eff1; for (let k = 0; k < 6; k++) { ev.push({ u, time, sp: k === 0 ? u.eff1 : k < 2 ? u.eff : u.effLate }); time += 100 / (k + 1 < 2 ? u.eff : u.effLate); } });
+    ev.sort((a, b) => a.time - b.time || b.sp - a.sp);
+    const turns = ev.slice(0, n || 10).map(e => { const u = e.u; u.turns++; ['special', 'ultimate'].forEach(sl => { if (u.ab[sl]) u.en[sl] = Math.min(u.ab[sl].en, u.en[sl] + 1); });
+      const can = sl => u.ab[sl] && u.en[sl] >= u.ab[sl].en, slot = can('ultimate') ? 'ultimate' : can('special') ? 'special' : 'basic'; if (slot !== 'basic') u.en[slot] = 0;
+      return { id: u.id, turn: u.turns, slot, name: (u.ab[slot] || {}).name || slot, time: Math.round(e.time * 100) / 100, speed: Math.round(e.sp) }; });
+    return { units: U.map(u => ({ id: u.id, speed: u.speed, perm: u.perm, first: u.first, src: u.src, speedUp: u.speedUp, eff1: Math.round(u.eff1), eff: Math.round(u.eff), fill: u.fill,
+      ready: Object.fromEntries(['special', 'ultimate'].filter(sl => u.ab[sl]).map(sl => [sl, Math.max(1, u.ab[sl].en - u.ab[sl].se)])) })), turns }; };
   // v66 speed: the war plan scores the same lineups many times — memoize the pure scorers per data/counters load
   const memo = (fn, keyf) => { const m = new Map(); return function () { if (m.d !== D || m.c !== C) { m.clear(); m.d = D; m.c = C; }
     const k = keyf.apply(null, arguments); if (k == null) return fn.apply(this, arguments); if (m.has(k)) return m.get(k); const v = fn.apply(this, arguments); if (m.size > 40000) m.clear(); m.set(k, v); return v; }; };
