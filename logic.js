@@ -1736,6 +1736,37 @@
     C = { ...obj, byDef, byAtt }; return C;
   };
   L.counters = () => C;
+  // ---- v71 the app's own database (app/msfdb.json, built by build/db_build.js). Counters keep the shape above (defs / atts /
+  // pairs [def, att, rating, source]); on top: Allspark holds, Allspark ideas without a rating, per-pair notes, Marvel Church
+  // team breakdowns (placement, ISO-8, T4, diamonds) and the MC offense list. Priority (Andrew, Dec 8): Allspark decides a
+  // matchup it has rated, then Marvel Church; other sources only when they come from Diamond 3+ whale / kraken play.
+  let DB = null;
+  L.initDb = db => {
+    if (!db || !db.meta || db.meta.kind !== 'msfdb') { DB = null; L.initCounters(null); return null; }
+    if (!L.initCounters(db)) { DB = null; return null; }
+    DB = { meta: db.meta, holds: db.holds || [], notes: db.notes || [], roles: db.roles || [], teams: db.teams || {}, offense: db.offense || [], pnotes: db.pnotes || {}, held: db.held || [] };
+    // Marvel Church team breakdowns are the base for ISO-8: each member's first listed class gets the Marvel Church nudge, the
+    // alternatives a smaller one, inside the v69 rules (keep close-enough classes, switch costs, at most 3 switches). A fixed
+    // community set (ISO_KNOWN) only comes from a priority source — none yet; the Boilon's Savage Land set has no league stated.
+    Object.keys(MC_ISO).forEach(k => delete MC_ISO[k]); Object.assign(MC_ISO, MC_ISO0); Object.keys(MC_ALT).forEach(k => delete MC_ALT[k]);
+    Object.values(DB.teams).forEach(t => Object.entries(t.iso || {}).forEach(([id, cl]) => { if (cl && cl.length) { MC_ISO[id] = cl[0]; if (cl.length > 1) MC_ALT[id] = cl.slice(1); MC_TEAM[id] = t.name; } }));
+    L.ISO_KNOWN = {};
+    return DB; };
+  L.db = () => DB;
+  L.srcPrio = id => { const s = C && C.meta.sources.find(x => x.id === id); return (s && s.prio) || 3; };
+  L.teamGuide = tid => (DB && tid && DB.teams[tid]) || null;
+  L.teamRole = tid => (DB && tid && DB.roles.find(r => r.tid === tid)) || null;
+  // notes on one listed matchup (Allspark's words, Marvel Church's tips), keyed by source
+  L.pairNotes = (di, ai) => { if (!DB || !C || !C.byDef[di]) return []; const out = [];
+    C.byDef[di].forEach(pi => { const p = C.pairs[pi]; if (p[1] === ai && DB.pnotes[pi]) out.push({ src: p[3], text: DB.pnotes[pi] }); }); return out; };
+  // Allspark hold report for a defense lineup (most specific full match, strongest hold first)
+  L.dbHold = lineup => { if (!DB || !C) return null; let best = null, bs = -1;
+    DB.holds.forEach(h => { const d = C.defs[h.d]; const m = d && L.matchSpec(d.spec, lineup); if (!m || !m.full) return; const sc = h.hold * 100 + specSize(d.spec);
+      if (sc > bs) { bs = sc; best = Object.assign({ def: d.name }, h); } }); return best; };
+  L.defHold = di => { if (!C || !C.defs[di]) return null; const lu = L.specLineup(C.defs[di].spec); return lu ? L.dbHold(lu.filter(Boolean)) : null; };
+  // Allspark ideas without a confirmed result, for a defense lineup
+  L.dbIdeas = lineup => { if (!DB || !C) return []; return DB.notes.filter(n => { const d = C.defs[n.d]; const m = d && L.matchSpec(d.spec, lineup); return m && m.full; })
+    .map(n => Object.assign({ def: C.defs[n.d].name, att: C.atts[n.a].name, spec: C.atts[n.a].spec }, n)); };
   const hasTr = (id, t) => { const c = D.byId[id]; return !!(c && c.tr && c.tr.includes(t)); };
   // -> {full, gap, missing:[labels], ok:bool} or null for an empty lineup
   L.matchSpec = (spec, lineup) => {
@@ -1764,8 +1795,10 @@
   const nearOk = (spec, m) => m.full || spec.t.length > 0 || spec.c.length > 1;
   // v22: several sources can rate the same (defense, attack). One row per attack: rs = {source: rating},
   // r = rounded mean of the enabled sources (used for sorting and badges), split = sources 2+ steps apart.
-  const merge = rs => { const v = Object.values(rs); const r = Math.round(v.reduce((a, x) => a + x, 0) / v.length);
-    return { r: Math.max(-3, Math.min(3, r)), split: v.length > 1 && Math.max(...v) - Math.min(...v) >= 2, n: v.length }; };
+  // v71: the highest-priority source that rated the matchup decides (Allspark over Marvel Church); same-priority sources average
+  const merge = rs => { const ks = Object.keys(rs), v = Object.values(rs); const pr = Math.min(...ks.map(L.srcPrio)), top = ks.filter(k => L.srcPrio(k) === pr);
+    const r = Math.round(top.reduce((a, k) => a + rs[k], 0) / top.length);
+    return { r: Math.max(-3, Math.min(3, r)), split: v.length > 1 && Math.max(...v) - Math.min(...v) >= 2, n: v.length, by: top.join('+') }; };
   L.srcShort = id => { const s = C && C.meta.sources.find(x => x.id === id); return s ? (s.short || s.name.split(' — ')[0]) : id; };
   // Defense lineup -> matching community defense entries, each with its listed counters (best rating first).
   // Full matches only when any exist (most specific first, up to 3); otherwise near matches (gap <= 1).
@@ -1782,7 +1815,7 @@
       C.byDef[x.i].forEach(pi => { const p = C.pairs[pi]; if (!onSrc(p, src)) return;
         const row = by[p[1]] || (by[p[1]] = { ai: p[1], rs: {} }); row.rs[p[3]] = p[2]; });
       const counters = Object.values(by).map(row => { const a = C.atts[row.ai], am = hasAtt ? L.matchSpec(a.spec, att) : null, mg = merge(row.rs);
-        return { name: a.name, ai: row.ai, base: L.attBase(row.ai), r: mg.r, rs: row.rs, split: mg.split, nsrc: mg.n, src: Object.keys(row.rs)[0], spec: a.spec, yours: !!(am && am.full), near: !!(am && !am.full && am.gap <= 1) };
+        return { name: a.name, ai: row.ai, base: L.attBase(row.ai), r: mg.r, rs: row.rs, split: mg.split, nsrc: mg.n, by: mg.by, notes: L.pairNotes(x.i, row.ai), src: Object.keys(row.rs)[0], spec: a.spec, yours: !!(am && am.full), near: !!(am && !am.full && am.gap <= 1) };
       }).sort((a, b) => b.r - a.r || b.nsrc - a.nsrc || b.yours - a.yours || a.name.localeCompare(b.name));
       return { name: x.d.name, sec: x.d.sec, full: x.m.full, missing: x.m.missing, counters };
     }).filter(x => x.counters.length);
@@ -1796,11 +1829,11 @@
     const full = rows.filter(x => atkOk(x.m)), use = full.length ? full : rows;
     const by = {};
     use.forEach(x => C.byAtt[x.i].forEach(pi => { const p = C.pairs[pi]; if (!onSrc(p, src)) return; const d = C.defs[p[0]];
-      const e = by[p[0]] || (by[p[0]] = { def: d.name, sec: d.sec, rs: {}, as: x.a.name, missing: x.m.missing, best: -9, whole: false });
+      const e = by[p[0]] || (by[p[0]] = { di: p[0], def: d.name, sec: d.sec, rs: {}, as: x.a.name, ai: x.i, missing: x.m.missing, best: -9, whole: false });
       if (x.m.full) e.whole = true;
       if (e.rs[p[3]] == null || e.rs[p[3]] < p[2]) e.rs[p[3]] = p[2];
-      if (p[2] > e.best) { e.best = p[2]; e.as = x.a.name; e.missing = x.m.missing; } }));
-    const list = Object.values(by).map(e => { const mg = merge(e.rs); return { def: e.def, sec: e.sec, r: mg.r, rs: e.rs, split: mg.split, nsrc: mg.n, src: Object.keys(e.rs)[0], as: e.as, missing: e.missing, four: !!full.length && !e.whole }; });
+      if (p[2] > e.best) { e.best = p[2]; e.as = x.a.name; e.ai = x.i; e.missing = x.m.missing; } }));
+    const list = Object.values(by).map(e => { const mg = merge(e.rs); return { di: e.di, def: e.def, sec: e.sec, r: mg.r, rs: e.rs, split: mg.split, nsrc: mg.n, by: mg.by, notes: L.pairNotes(e.di, e.ai), src: Object.keys(e.rs)[0], as: e.as, missing: e.missing, four: !!full.length && !e.whole }; });
     return { full: !!full.length, list: list.sort((a, b) => b.r - a.r || b.nsrc - a.nsrc || a.def.localeCompare(b.def)) };
   };
   // v35 readable team name: the counter lists' own spelling when they have one ("New Avengers"), else Title Case
@@ -1928,7 +1961,7 @@
         const ls = Object.entries(by).map(([ai, rs]) => ({ name: C.atts[ai].name, r: merge(rs).r })).sort((a, b) => b.r - a.r || a.name.localeCompare(b.name));
         out.uncovered.push({ di, def: d.name, sec: d.sec, base: L.defBase(di).name, n: ls.length, top: ls.slice(0, 3) }); return; }
       h.sort((a, b) => b.r - a.r || b.reach - a.reach || a.i - b.i);
-      const bb = L.defBase(di); out.targets.push({ di, def: d.name, sec: d.sec, base: bb.name, best: h[0].r, hits: h, hold: L.specHold(d.spec) });
+      const bb = L.defBase(di); out.targets.push({ di, def: d.name, sec: d.sec, base: bb.name, best: h[0].r, hits: h, hold: L.specHold(d.spec), ash: L.defHold(di) });
     });
     out.targets.sort((a, b) => b.best - a.best || b.hits[0].reach - a.hits[0].reach || a.def.localeCompare(b.def));
     out.uncovered.sort((a, b) => a.base.localeCompare(b.base) || a.def.length - b.def.length || a.def.localeCompare(b.def));
@@ -2731,7 +2764,7 @@
       else cant.push({ ai, name: a.name, r, missing: f ? f.missing : [] }); });
     ready.sort((a, b) => b.r - a.r || (b.ok === true) - (a.ok === true) || b.pow - a.pow);
     const bk = new Set(); const build2 = build.filter(b => { const k = L.teamKey(b.team); if (bk.has(k)) return false; bk.add(k); return true; }).slice(0, 6);
-    return { di, def: C.defs[di].name, base: L.defBase(di).name, eff, ready, build: build2, cant: cant.slice(0, 6), hold: L.specHold(C.defs[di].spec) }; };
+    return { di, def: C.defs[di].name, base: L.defBase(di).name, eff, ready, build: build2, cant: cant.slice(0, 6), hold: L.specHold(C.defs[di].spec), ash: L.defHold(di) }; };
   L.defSearch = (q, k) => { if (!C) return []; q = (q || '').trim().toLowerCase(); if (!q) return [];
     const items = C.defs.map((d, di) => ({ di, name: d.name, base: L.defBase(di).name })).filter(x => !/^\s*$/.test(x.name));
     const sc = x => { const n = x.name.toLowerCase(), b = (x.base || '').toLowerCase(); return n.startsWith(q) ? 3 : n.includes(q) ? 2 : b.includes(q) ? 1 : L.sMatch(q, x.name) >= 0 ? 0.5 : -1; };
@@ -2968,14 +3001,14 @@
   // Skirmisher (Professor Xavier off Orange 3 Raider). Debuffs now count less, counters / assists / buff-stripping stay strong.
   // Marvel Church's ISO-8 guide names these classes outright (Gamma example team + class examples) — a +2 nudge, any team
   const MC_ISO = { AmadeusCho: 'skirmisher', Hulk: 'raider', SheHulk: 'striker', Abomination: 'raider', RedHulk: 'striker', Kestrel: 'striker', Pyro: 'skirmisher', IronMan: 'raider' };
-  L.MC_ISO = MC_ISO;
+  L.MC_ISO = MC_ISO; const MC_ISO0 = Object.assign({}, MC_ISO), MC_ALT = {}, MC_TEAM = {}; L.MC_ALT = MC_ALT;
   const isoClassScores = f => ({
     skirmisher: 2.5 * (f.counter || f.assist) + (f.focus ? 0.4 : 1) * Math.min(1.2, f.deb * 0.25 + f.rem * 0.8) + 0.5 * f.ctrlr + (f.aoe && f.ctrl ? 1 : 0),
     raider: 2.5 * f.aoe + 1 * f.adj * (1 - f.aoe) + 0.5 * f.crit - (f.aoe && f.ctrl ? 1.5 : 0),
     striker: 1 + 1.2 * f.hp + f.dmg - f.aoe,
     healer: f.heal ? 1.2 * f.hs + 0.6 * f.sup : 0,
     fortifier: f.taunt ? 3 + 1.5 * f.prot : 0 });
-  const isoWhy = (k, f) => f && f.mc === k ? `Marvel Church’s ISO-8 guide puts ${k === 'skirmisher' ? 'this character on Skirmisher (strips buffs, applies Vulnerable)' : k === 'raider' ? 'this character on Raider' : 'this character on Striker'}` : k === 'skirmisher' ? (f.counter || f.assist ? `${f.assist ? 'assists' : 'counterattacks'} — Skirmisher’s 2 Vulnerable also land on assists and counters` : f.rem && !f.deb ? 'strips enemy buffs — Skirmisher (Marvel Church’s Brawn example)' : f.aoe && f.ctrl ? 'hits everyone but carries Stun / Ability Block — Skirmisher’s Focus lands them (Marvel Church)' : `applies debuffs${f.focus ? '' : ' and its attacks have no Focus bonus'} — Skirmisher’s +150% Focus helps them land and its hits add 2 Vulnerable`)
+  const isoWhy = (k, f) => f && f.mc === k ? `Marvel Church${f.mcTeam ? '’s ' + f.mcTeam + ' breakdown' : '’s ISO-8 guide'} puts this character on ${k === 'skirmisher' ? 'Skirmisher (strips buffs, applies Vulnerable)' : k[0].toUpperCase() + k.slice(1)}` : k === 'skirmisher' ? (f.counter || f.assist ? `${f.assist ? 'assists' : 'counterattacks'} — Skirmisher’s 2 Vulnerable also land on assists and counters` : f.rem && !f.deb ? 'strips enemy buffs — Skirmisher (Marvel Church’s Brawn example)' : f.aoe && f.ctrl ? 'hits everyone but carries Stun / Ability Block — Skirmisher’s Focus lands them (Marvel Church)' : `applies debuffs${f.focus ? '' : ' and its attacks have no Focus bonus'} — Skirmisher’s +150% Focus helps them land and its hits add 2 Vulnerable`)
     : k === 'raider' ? (f.aoe ? 'hits all enemies — Raider’s crits and bonus hits add Vulnerable to several targets at once' : 'hits several targets — Raider’s crits add Vulnerable')
     : k === 'striker' ? (f.hp >= 2 ? 'high-Health role — Striker’s bonus hit deals 20% of Max Health to targets with 2+ Vulnerable' : 'damage dealer — Striker cashes in the Vulnerable the others apply')
     : k === 'healer' ? 'heals allies — Healer adds Regeneration each turn and +50% active healing'
@@ -2985,7 +3018,7 @@
   L.ISO_CAP = ISO_CAP;
   L.isoAdvice = team => { const ids = (team || []).filter(Boolean); if (!ids.length) return [];
     const bt = L.baseTeam(ids), known = L.ISO_KNOWN[bt.base]; const K = ['skirmisher', 'raider', 'striker', 'healer', 'fortifier'];
-    const rows = ids.map(id => { const f = isoFeat(id), sc = isoClassScores(f), ro = (D.byId[id] || {}).ro || {}, r = L.isoRank(id); if (MC_ISO[id]) { sc[MC_ISO[id]] += 2; f.mc = MC_ISO[id]; }
+    const rows = ids.map(id => { const f = isoFeat(id), sc = isoClassScores(f), ro = (D.byId[id] || {}).ro || {}, r = L.isoRank(id); if (MC_ISO[id]) { sc[MC_ISO[id]] += 2; f.mc = MC_ISO[id]; f.mcTeam = MC_TEAM[id] || ''; } (MC_ALT[id] || []).forEach(k => { sc[k] += 1; });
       const ord = K.slice().sort((a, b) => sc[b] - sc[a]);
       return { id, f, sc, ord, cur: ro.iso || null, rec: null, why: '', src: '', rank: r, label: L.isoLabel(id), low: !!ro.lvl && r < L.ISO_LOW, owned: !!(D.byId[id] || {}).owned }; });
     if (known) rows.forEach(o => { o.rec = known.cls[o.id] || o.ord[0]; o.src = known.cls[o.id] ? known.src : ''; o.why = known.cls[o.id] ? 'community ' + L.prettyTeam(bt.base) + ' set' : isoWhy(o.rec, o.f); });
@@ -3003,7 +3036,7 @@
       const sw = rows.filter(o => o.cur && o.rec !== o.cur).sort((x, y) => (x.sc[x.rec] - x.sc[x.cur]) - (y.sc[y.rec] - y.sc[y.cur]));
       while (sw.length > 3) { const o = sw.shift(); if ((n[o.cur] || 0) >= ISO_CAP[o.cur]) continue; n[o.rec]--; o.rec = o.cur; o.kept = true; o.capped = true; n[o.cur] = (n[o.cur] || 0) + 1; }
       rows.forEach(o => { const lv = lvOf(o), lc = lv[o.cur] || 0, lt = lv[o.rec] || 0, lost = Math.max(0, lc - lt); o.cost = o.cur && o.rec !== o.cur ? lost : 0; o.recLv = lt;
-        o.why = o.rec === o.cur ? (o.own && o.cur !== o.ord[0] ? `you switched to ${cap1(o.cur)} yourself (${mineOf(o).on}) — kept` : o.capped ? `${cap1(o.cur)} kept — this squad already has 3 bigger switches` : o.cur !== o.ord[0] ? `${cap1(o.cur)} fits well enough` + (Math.max(0, lc - (lv[o.ord[0]] || 0)) ? ` — ${cap1(o.ord[0])} would drop you from ${L.isoLvTxt(lc)} to ${L.isoLvTxt(lv[o.ord[0]] || 0)}` : '') : isoWhy(o.rec, o.f))
+        o.why = o.rec === o.cur ? (o.own ? `you switched to ${cap1(o.cur)} yourself (${mineOf(o).on}) — kept` + (o.f.mc === o.cur ? ' · Marvel Church agrees' : '') : o.capped ? `${cap1(o.cur)} kept — this squad already has 3 bigger switches` : o.cur !== o.ord[0] ? `${cap1(o.cur)} fits well enough` + (Math.max(0, lc - (lv[o.ord[0]] || 0)) ? ` — ${cap1(o.ord[0])} would drop you from ${L.isoLvTxt(lc)} to ${L.isoLvTxt(lv[o.ord[0]] || 0)}` : '') : isoWhy(o.rec, o.f))
           : (o.rec !== o.ord[0] ? `${cap1(o.ord[0])} slots are full in this squad (${ISO_CAP[o.ord[0]]} max) — ` : '') + isoWhy(o.rec, o.f) + (o.cur ? (lost ? ` · costs ${lost} level${lost > 1 ? 's' : ''} (${L.isoLvTxt(lc)} → ${L.isoLvTxt(lt)})` : lt ? ` · free switch — your ${cap1(o.rec)} is already ${L.isoLvTxt(lt)}` : '') : ''); });
       if (!rows.some(o => o.rec === 'skirmisher' || o.rec === 'raider') && rows.some(o => o.rec === 'striker' || o.rec === 'healer')) {
         const c = rows.filter(o => o.rec !== 'fortifier').map(o => ({ o, k: o.sc.skirmisher >= o.sc.raider ? 'skirmisher' : 'raider' })).sort((a, b) => (b.o.sc[b.k] - b.o.sc[b.o.rec]) - (a.o.sc[a.k] - a.o.sc[a.o.rec]))[0];
@@ -3210,7 +3243,7 @@
     counterPct: 0.6, assistPct: 0.6, drain: 0.3, critBase: 0.5, startBar: 12, dmgScale: 1, version: 'v70' };
   // tuned on the counter lists (L.simCalibrate): focus vs resist ~linear; a 10% defender edge makes ⊜ (even) matchups ~50/50
   SIM.focusExp = 1; SIM.defEdge = 0.1;
-  SIM.calib = { n: 326, fav: 55, against: 43, rho: 0.11, on: '2026-12-07' };
+  SIM.calib = { n: 180, fav: 47, against: 33, rho: 0.33, on: '2026-12-08' };
   const SIM_POS = new Set(['Offense Up', 'Minor Offense Up', 'Defense Up', 'Minor Defense Up', 'Speed Up', 'Taunt', 'Stealth', 'Evade', 'Deflect', 'Minor Deflect', 'Counter',
     'Immunity', 'Safeguard', 'Regeneration', 'Minor Regeneration', 'Deathproof', 'Assist Now', 'Charged', 'Revive Once', 'Empowered']);
   const SIM_NEG = new Set(['Offense Down', 'Minor Offense Down', 'Defense Down', 'Minor Defense Down', 'Slow', 'Stun', 'Ability Block', 'Blind', 'Disrupted', 'Heal Block', 'Trauma',
